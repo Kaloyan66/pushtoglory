@@ -1,0 +1,149 @@
+/* =========================================================================
+   3D WALKTHROUGH · the filming guide for hosts
+   On base.css and walkthrough.css. The same file prints as the PDF (A4).
+   ========================================================================= */
+
+/* the diagrams: walls in ink, the walk in gold, where the phone looks in teal */
+.d-wall{fill:none;stroke:rgba(237,231,218,.34);stroke-width:1.4}
+.d-ceil{fill:none;stroke:rgba(237,231,218,.24);stroke-width:1.2;stroke-dasharray:3 4}
+.d-path{fill:none;stroke:#E8C877;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.d-cam{fill:none;stroke:#5FD8CE;stroke-width:1.7;stroke-linecap:round}
+.d-body{fill:none;stroke:rgba(237,231,218,.62);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.d-phone{fill:#1B1407;stroke:#E8C877;stroke-width:1.3}
+.d-thing{fill:rgba(237,231,218,.08);stroke:rgba(237,231,218,.4);stroke-width:1.2}
+.d-mirror{fill:none;stroke:#9CF3EA;stroke-width:3.2;stroke-linecap:round;opacity:.85}
+.d-gap{fill:none;stroke:#07070A;stroke-width:5}
+.d-label{font-family:var(--f-ui);font-size:9px;letter-spacing:.18em;text-transform:uppercase;fill:rgba(237,231,218,.4);text-anchor:middle}
+.d-me{fill:rgba(237,231,218,.7)}
+.d-turn{fill:none;stroke:rgba(237,231,218,.55);stroke-width:1.6}
+.d-x{fill:none;stroke:#E08A7B;stroke-width:2.2;stroke-linecap:round}
+.d-tick{fill:none;stroke:#5FD8CE;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- top ---------- */
+.g-hero{position:relative;padding:clamp(48px,6vw,88px) 0 clamp(30px,3.6vw,48px);background:radial-gradient(900px 340px at 20% 0%,rgba(232,200,119,.09),transparent 70%)}
+.g-title{margin:14px 0 0;font-family:var(--f-display);font-weight:400;font-size:clamp(40px,6.4vw,84px);line-height:1;color:var(--ink-hi);letter-spacing:.005em;text-wrap:balance}
+.g-lede{margin:20px 0 0;max-width:60ch;font-size:clamp(15.5px,1.4vw,18px);line-height:1.7;color:var(--ink-3);text-wrap:pretty}
+.g-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:clamp(26px,3vw,38px)}
+.g-facts div{padding:16px 18px;border:1px solid rgba(232,200,119,.22);border-radius:4px;background:linear-gradient(180deg,rgba(232,200,119,.08),transparent)}
+.g-facts b{display:block;font-family:var(--f-display);font-weight:400;font-size:clamp(20px,2vw,26px);color:var(--gold-hi)}
+.g-facts span{display:block;margin-top:4px;font-size:13.5px;color:var(--ink-4)}
+
+/* ---------- the one rule ---------- */
+.g-rule{padding:clamp(30px,4vw,52px) 0;border-top:1px solid rgba(232,200,119,.14);border-bottom:1px solid rgba(232,200,119,.14);background:radial-gradient(700px 260px at 70% 50%,rgba(95,216,206,.06),transparent 70%)}
+.g-rule-in{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:center}
+.g-rule-big{margin:12px 0 0;font-family:var(--f-display);font-size:clamp(24px,2.7vw,36px);line-height:1.2;color:var(--ink-hi);text-wrap:balance}
+.g-rule-why{margin:14px 0 0;font-size:15px;line-height:1.68;color:var(--ink-3);max-width:52ch}
+.g-rule-pics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.g-rule-pics figure{margin:0;padding:12px 12px 10px;border:1px solid var(--line);border-radius:4px;background:rgba(237,231,218,.03)}
+.g-rule-pics .g-yes{border-color:rgba(95,216,206,.3);background:linear-gradient(180deg,rgba(95,216,206,.07),transparent)}
+.g-rule-pics svg{display:block;width:100%;height:auto}
+.g-rule-pics figcaption{margin-top:8px;font-family:var(--f-ui);font-weight:600;font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--ink-4);text-align:center}
+.g-rule-pics .g-yes figcaption{color:var(--teal-hi)}
+
+/* ---------- steps ---------- */
+.g-sec{padding:clamp(48px,6vw,88px) 0 0}
+.g-card{padding:22px 22px 20px;border:1px solid var(--line);border-radius:4px;background:linear-gradient(180deg,rgba(237,231,218,.045),transparent 75%)}
+.g-card h3{margin:0;font-family:var(--f-display);font-weight:400;font-size:24px;color:var(--ink-hi)}
+.g-card ol,.g-card ul{margin:14px 0 0;padding:0 0 0 20px}
+.g-card li{margin:0 0 9px;font-size:14.5px;line-height:1.6;color:var(--ink-3)}
+.g-card li::marker{color:var(--gold);font-family:var(--f-ui);font-weight:600}
+.g-card b{color:var(--ink-hi);font-weight:600}
+.g-phones{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:clamp(24px,3vw,36px)}
+
+.g-checks,.g-nos{list-style:none;margin:clamp(22px,3vw,34px) 0 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 18px}
+.g-checks li,.g-nos li{position:relative;padding:14px 16px 14px 46px;border:1px solid var(--line);border-radius:4px;font-size:14.5px;line-height:1.6;color:var(--ink-3);background:rgba(237,231,218,.025)}
+.g-checks li b{color:var(--ink-hi);font-weight:600}
+.g-checks li::before{content:"";position:absolute;left:16px;top:17px;width:16px;height:16px;border-radius:50%;border:1.5px solid var(--teal);background:radial-gradient(circle,rgba(95,216,206,.35) 0 3px,transparent 4px)}
+.g-nos li::before,.g-nos li::after{content:"";position:absolute;left:18px;top:24px;width:14px;height:1.8px;background:#E08A7B;border-radius:1px}
+.g-nos li::before{transform:rotate(45deg)} .g-nos li::after{transform:rotate(-45deg)}
+
+.g-passes{list-style:none;margin:clamp(24px,3vw,36px) 0 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.g-passes li{position:relative;padding:16px 18px 20px;border:1px solid var(--line);border-radius:4px;background:linear-gradient(180deg,rgba(237,231,218,.045),transparent 75%)}
+.g-passes li::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:linear-gradient(90deg,transparent,rgba(232,200,119,.5),transparent)}
+.g-passes svg{display:block;width:100%;max-width:300px;height:auto;margin:0 auto 6px;padding:6px;border-radius:3px;background:rgba(7,7,10,.6)}
+.g-passes .n{position:absolute;right:14px;top:12px;font-family:var(--f-display);font-size:28px;line-height:1;color:transparent;-webkit-text-stroke:1px rgba(232,200,119,.75)}
+.g-passes b{display:block;margin-top:10px;font-family:var(--f-display);font-weight:400;font-size:20px;line-height:1.25;color:var(--ink-hi)}
+.g-passes p{margin:8px 0 0;font-size:14.5px;line-height:1.6;color:var(--ink-3)}
+.g-small{margin-top:12px;padding:18px 20px;border:1px solid rgba(95,216,206,.3);border-radius:4px;background:linear-gradient(180deg,rgba(95,216,206,.08),transparent)}
+.g-small b{font-family:var(--f-ui);font-weight:600;font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--teal-hi)}
+.g-small p{margin:8px 0 0;font-size:14.5px;line-height:1.6;color:var(--teal-mute);max-width:80ch}
+
+.g-send{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px;margin-top:clamp(22px,3vw,34px);align-items:start}
+.g-steps{list-style:none;counter-reset:s;margin:0;padding:0;display:grid;gap:10px}
+.g-steps li{counter-increment:s;position:relative;padding:14px 16px 14px 52px;border:1px solid var(--line);border-radius:4px;font-size:14.5px;line-height:1.6;color:var(--ink-3);background:rgba(237,231,218,.025)}
+.g-steps li::before{content:counter(s);position:absolute;left:16px;top:12px;font-family:var(--f-display);font-size:22px;line-height:1;color:var(--gold)}
+.g-steps b{color:var(--ink-hi);font-weight:600}
+.g-include{border-color:rgba(232,200,119,.3);background:linear-gradient(180deg,rgba(232,200,119,.08),transparent)}
+.g-include h3{font-size:21px}
+.g-after{margin:22px 0 0;max-width:70ch;font-size:14.5px;line-height:1.65;color:var(--ink-4)}
+.guide .wt-cta{margin-top:clamp(56px,7vw,96px)}
+.g-print{display:none}
+@media print{ .g-print{display:block;position:relative} }
+
+/* ---------- narrow screens ---------- */
+@media (max-width:980px){
+  .g-passes{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .g-phones{grid-template-columns:1fr}
+}
+@media (max-width:860px){
+  .g-rule-in{grid-template-columns:1fr}
+  .g-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .g-checks,.g-nos{grid-template-columns:1fr}
+  .g-send{grid-template-columns:1fr}
+}
+@media (max-width:560px){
+  .g-passes{grid-template-columns:1fr}
+}
+
+/* ---------- the PDF (A4, printed from this page) ---------- */
+/* no paper margin (it printed white round the dark page): the body's padding repeats on every page instead */
+@page{size:A4;margin:0}
+@media print{
+  html,body{background:#07070A!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body{font-size:12.5px;padding:11mm 11mm;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+  .g-sec .wt-head{break-after:avoid;break-inside:avoid}
+  .g-phones,.g-send{break-inside:avoid}
+  #phone,#send{break-before:page}
+  /* text painted with a clipped gradient printed with a box round it */
+  .gilt-text{background:none!important;-webkit-background-clip:border-box!important;background-clip:border-box!important;color:#E8C877!important}
+  .v-noise,.v-veil,.v-burger,.v-nav,.v-acct,.wt-cta .vh-ctas,.wt-cta .glow{display:none!important}
+  .v-head{position:static;background:none;border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+  .v-head-in{padding:0 0 6mm}
+  .rv{opacity:1!important;transform:none!important}
+  .wt-in{padding-left:0;padding-right:0;max-width:none}
+  .g-hero{padding:0 0 8mm;background:none}
+  .g-title{font-size:38px}
+  .g-lede{font-size:13.5px}
+  .g-facts{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .g-rule{padding:7mm 0}
+  .g-rule-in{grid-template-columns:1.05fr 1fr}
+  .g-rule-big{font-size:22px}
+  .g-sec{padding-top:8mm}
+  .h-sec{font-size:26px}
+  .lede{font-size:13px}
+  .g-phones{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .g-checks,.g-nos{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .g-passes{grid-template-columns:repeat(3,minmax(0,1fr));gap:3mm}
+  .g-passes li,.g-card,.g-checks li,.g-nos li,.g-steps li,.g-small,.g-rule-pics figure,.g-facts div{break-inside:avoid}
+  .g-passes svg{max-width:none}
+  .g-passes b{font-size:16px}
+  .g-passes p,.g-card li,.g-checks li,.g-nos li,.g-steps li,.g-small p{font-size:11.5px;line-height:1.5}
+  /* step 1 and step 2 share a page */
+  .g-card{padding:14px 14px 10px}
+  .g-card h3{font-size:19px}
+  .g-card ol,.g-card ul{margin-top:9px}
+  .g-card li{margin-bottom:5px}
+  .g-phones{margin-top:5mm}
+  .g-checks,.g-nos{margin-top:5mm;gap:2.5mm 4mm}
+  .g-checks li,.g-nos li{padding:8px 12px 8px 38px}
+  .g-checks li::before{left:13px;top:11px;width:13px;height:13px}
+  .g-nos li::before,.g-nos li::after{left:15px;top:16px;width:12px}
+  #ready{padding-top:7mm}
+  .g-send{grid-template-columns:1.3fr 1fr}
+  #film{break-before:page}
+  #avoid{break-before:auto}
+  .wt-cta{margin-top:8mm;padding:8mm 0;border-top:1px solid rgba(232,200,119,.2)}
+  .wt-cta .h-sec{font-size:26px}
+  .v-foot{padding:6mm 0 0}
+  a{color:#E8C877}
+}

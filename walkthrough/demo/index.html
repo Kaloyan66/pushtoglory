@@ -1,0 +1,1033 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>3D Walkthrough demo</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+  :root { --bg: #0c0d10; --fg: #f1efe9; --dim: rgba(241, 239, 233, .62); --chip: rgba(14, 15, 18, .62); --line: rgba(255, 255, 255, .16); --accent: #e8c56a; color-scheme: dark; }
+  html, body { height: 100%; }
+  [hidden] { display: none !important; }
+  body { background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, "Segoe UI", Roboto, sans-serif; overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+  #load { position: fixed; inset: 0; display: grid; place-items: center; background: var(--bg); transition: opacity .5s; z-index: 5; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  #load .box { width: min(320px, 100%); text-align: center; }
+  #load h1 { font-size: 18px; font-weight: 600; margin: 0 0 14px; letter-spacing: .01em; }
+  #bar { height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; }
+  #fill { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  #loadText { margin-top: 10px; color: var(--dim); font-size: 13px; min-height: 1.4em; }
+  #hint { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 9px 14px; border-radius: 10px; background: var(--chip); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border: 1px solid var(--line); color: var(--fg); font-size: 13px; text-align: center; text-wrap: balance; transition: opacity .6s; pointer-events: none; z-index: 3; }
+  #aim { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(255, 255, 255, .75); box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); pointer-events: none; z-index: 2; }
+  #stick { position: fixed; width: 112px; height: 112px; margin: -56px 0 0 -56px; border-radius: 50%; border: 1px solid var(--line); background: rgba(14, 15, 18, .28); pointer-events: none; z-index: 3; }
+  #gfx { position: fixed; left: max(10px, env(safe-area-inset-left, 0px)); bottom: calc(8px + env(safe-area-inset-bottom, 0px)); font-size: 11px; color: var(--fg); opacity: .55; text-shadow: 0 0 3px #000, 0 0 2px #000; pointer-events: none; z-index: 3; }
+  #stick i { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; background: rgba(241, 239, 233, .55); }
+</style>
+<canvas id="c" tabindex="0" aria-label="A walk through the flat. Click, then move the mouse to look and use W A S D to walk."></canvas>
+<div id="load"><div class="box"><h1 id="title">Flat Walk-in</h1><div id="bar"><div id="fill"></div></div><div id="loadText">Loading the flat</div></div></div>
+<div id="hint" hidden></div>
+<div id="aim" hidden></div>
+<div id="gfx" hidden></div>
+<div id="stick" hidden><i></i></div>
+<script src="https://cdn.jsdelivr.net/npm/playcanvas@2.23.3/build/playcanvas.min.js"></script>
+<script>
+// A scan of the flat (Gaussian splats), walked like a game: click once and the mouse turns the view (Esc gives
+// the mouse back), W A S D or the arrows walk, Shift runs, Space jumps. On a touch screen: drag to look, the
+// left thumb walks. The walkable floor comes from a map (white = free), so nobody passes through a wall.
+(async () => {
+"use strict";
+const $ = (id) => document.getElementById(id);
+const canvas = $("c");
+const fail = (msg) => { $("loadText").textContent = msg; $("fill").style.width = "0"; };
+const Q = new URLSearchParams(location.search);
+const TOUCH = matchMedia("(pointer: coarse)").matches;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+let jumpV = 0, jumpY = 0, frozen = false, locked = false, target = null;
+if (!window.pc) { fail("The 3D engine could not be loaded. Check the connection and reload."); return; }
+let scene;
+try { scene = await (await fetch("scene.json", { cache: "no-cache" })).json(); } catch (e) { fail("The flat's files could not be read."); return; }
+if (scene.title) { document.title = scene.title; $("title").textContent = scene.title; }
+
+const app = new pc.Application(canvas, { graphicsDeviceOptions: { antialias: false, alpha: false, preserveDrawingBuffer: Q.has("keep"), powerPreference: "high-performance" } });
+app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);
+app.setCanvasResolution(pc.RESOLUTION_AUTO);
+app.graphicsDevice.maxPixelRatio = Math.min(window.devicePixelRatio || 1, +(Q.get("dpr") || scene.maxPixelRatio || 1.5));
+addEventListener("resize", () => app.resizeCanvas());
+const cam = new pc.Entity("eye");
+cam.addComponent("camera", { clearColor: new pc.Color(0.04, 0.04, 0.05), nearClip: 0.03, farClip: 300, fov: 60 });
+app.root.addChild(cam);
+app.start();
+let card = "";
+try { const g = app.graphicsDevice.gl, x = g && g.getExtension("WEBGL_debug_renderer_info"); if (x) card = g.getParameter(x.UNMASKED_RENDERER_WEBGL) || ""; } catch (e) {}
+// a laptop's built-in graphics and phones draw far fewer splats than a games card
+// (?weak=1 or ?weak=0 sets it by hand: the checks freeze views as a weak device draws them, on any card)
+// "full": true in scene.json (one room, about 3 M splats): a laptop's built-in graphics draws everything in full
+// as a games card does, and neither the size nor the budget ever gives. Measured on the Intel graphics, 1921 x 879
+// (test 9): 34 to 49 ms a frame and never over 61, against 22 to 47 with stalls up to 130 in the light mode, whose
+// change of detail also shows for a moment after every move. Phones keep the light mode (not measured).
+const weak = Q.has("weak") ? Q.get("weak") !== "0" : TOUCH || (!scene.full && /Intel|UHD|Iris|Mali|Adreno|PowerVR|Apple GPU|SwiftShader|Basic Render/i.test(card));
+
+// ------------------------------------------------------------------ the scan
+// scene.splat is the full scan, scene.light the same scan with half the splats for weak graphics
+if (Q.get("splat")) scene.splat = Q.get("splat");      // another scan for a check, from this folder
+else if (Q.get("q") === "light" || (Q.get("q") !== "full" && weak && scene.light)) scene.splat = scene.light;
+const asset = new pc.Asset("scan", "gsplat", { url: scene.splat });
+asset.on("progress", (got, total) => { if (total) { $("fill").style.width = (got / total * 100).toFixed(1) + "%"; $("loadText").textContent = (scene.loading || "Loading the flat") + ": " + Math.round(got / 1e6) + " of " + Math.round(total / 1e6) + " MB"; } });
+try {
+  await new Promise((res, rej) => { asset.once("load", res); asset.once("error", (e) => rej(new Error(String(e)))); app.assets.add(asset); app.assets.load(asset); });
+} catch (e) { fail("The scan could not be loaded."); console.error(e); return; }
+const streamed = /lod-meta\.json$/.test(scene.splat);
+const ent = new pc.Entity("scan");
+ent.addComponent("gsplat", streamed ? { asset, unified: true } : { asset });
+if (scene.flip) ent.setLocalEulerAngles(0, 0, 180);
+app.root.addChild(ent);
+
+// ------------------------------------------------------------------ full detail where the eye sees, and only there
+// A weak graphics chip holds a steady picture with 1 to 1.5 million splats; the flat has 6.9 million. The engine
+// chooses detail per block of the scan from its distance to the eye and knows nothing of walls, so with a budget
+// every room around the eye took its share and the whole flat fell to a coarse, smeared level (his laptop,
+// 2026-11-16). Now the scan comes in about a thousand small blocks and a table (visibility.py) says which blocks
+// can be seen from the cell the eye stands in. A block that is seen and inside the view (with a margin for
+// turning) keeps its real distance, so it is drawn in full; one that is seen but outside the view counts as far
+// (10% level, shown for a moment on a fast turn); one hidden by walls counts as very far (2.5% level). The
+// engine's own budget, streaming and file loading then work from those distances.
+let VIS = null;
+if (streamed && scene.vis && !scene.flip && !Q.has("novis")) {
+  try {
+    const got = await fetch(scene.vis, { cache: "no-cache" });
+    // (the table is binary; published, it travels as base64 text, since the publish step refuses .bin files)
+    const buf = /\.txt$/.test(scene.vis) ? Uint8Array.from(atob((await got.text()).trim()), (c) => c.charCodeAt(0)).buffer : await got.arrayBuffer();
+    const dv = new DataView(buf);
+    if (String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== "VIS1") throw new Error("not a visibility table");
+    const [n, gw, gh, ns, nm, nb] = [0, 1, 2, 3, 4, 5].map((i) => dv.getUint32(4 + i * 4, true));
+    let o = 40;
+    const bounds = new Float32Array(buf.slice(o, o + n * 24)); o += n * 24;
+    const grid = new Int16Array(buf.slice(o, o + gw * gh * 2)); o += gw * gh * 2;
+    VIS = { n, gw, gh, nb, nm, x0: dv.getFloat32(28, true), z0: dv.getFloat32(32, true), cell: dv.getFloat32(36, true), bounds, grid,
+      sets: new Uint8Array(buf, o, ns * nb), mbits: new Uint8Array(buf, o + ns * nb, ns), msets: new Uint8Array(buf, o + ns * nb + ns, nm * nb) };
+  } catch (e) { console.warn("no visibility table, the engine's own detail levels are used", e); }
+}
+const G = app.scene.gsplat;
+// (a scene may widen it for weak graphics, "weakBase" in scene.json: one room reaches 9 m from end to end)
+// A laptop's built-in graphics draws a whole flat's view in full (2026-12-02, below): its blocks in view within 14 m
+// (every room) are full; only a phone keeps the 6 m reach.
+const BASE = +(Q.get("base") || 0) || (weak ? scene.weakBase || (TOUCH ? 6 : 14) : 16);      // within this many metres a seen block in view is drawn in full
+const MULT = 3, FAR2 = BASE * MULT * 1.02, FAR3 = BASE * MULT * MULT * 1.02;
+// A block that can be seen but lies just outside the view shows only for a moment on a turn. On a phone it waits at
+// the 10% level; on a computer at the 50% level, so a quick look to the side shows the room, not a smear (the 10%
+// level was one of the "strange" moments on turning, 2026-12-02). ?side=1|2 picks the level for a check. Until the
+// first view stands in full they wait at 10% even on a computer: the 50% files of everything around are about 75 MB,
+// and fetched first they held the opening view back (sideNow() below).
+const SIDE = BASE * (Q.has("side") ? (+Q.get("side") === 2 ? MULT : 1) : (weak && TOUCH ? MULT : 1)) * 1.02;
+const sideNow = () => (window.__ready ? SIDE : Math.max(SIDE, BASE * MULT * 1.02));
+// The view is opened by a margin before blocks count as outside it, and the choice is made again after every TURN
+// of the head. Every block in the margin is work for the card (a third of the blocks, with 20 degrees each
+// side), and every new choice about 8 ms for the engine. So the margin is small on the side the head turns away
+// from and wide on the side it turns towards (the lead: what the next 0.45 s of turning will bring in), and half
+// as tall as wide: one looks around far more than up and down, and the view is only 40 degrees tall.
+const DEG = Math.PI / 180;
+const MARGIN = (+(Q.get("margin") || 0) || (weak ? 12 : 26)) * DEG, LEAD = (weak ? 26 : 34) * DEG, TURN = (+(Q.get("turn") || 0) || 8) * DEG;
+let turnRate = 0, leadNow = 0;                               // radians a second (left is positive); the lead in use, signed
+if (VIS) {
+  ent.gsplat.lodBaseDistance = BASE; ent.gsplat.lodMultiplier = MULT;
+  G.splatBudgetMode = pc.GSPLAT_BUDGET_LIMIT;                // detail by distance; the budget only trims the far end
+  G.lodUnderfillLimit = 3;                                   // while a block's fine file loads, its coarser one shows
+  G.lodBehindPenalty = 1; G.lodUpdateDistance = 0.3;
+  G.cooldownTicks = TOUCH ? 1500 : 1e9;                      // a computer keeps every file it has loaded: turning back is instant
+  // Splats are drawn far to near. Ordered by distance from the eye (not by depth along the look), the order
+  // stays the same while the head only turns: no new order to wait for, none of the flicker a late one gives.
+  G.radialSorting = true;
+}
+const eyeState = { set: -1, bits: null }, mirState = { k: -1, planes: null, clip: null, clipK: -1, big: false };
+// in the mirror camera's buffer, a splat behind the glass (n.p < d) is given no opacity; elsewhere nothing is cut
+const NOCLIP = new Float32Array([0, 0, 0, -1e9]), clipId = app.graphicsDevice.scope.resolve("uMirrorClip");
+clipId.setValue(NOCLIP);
+// Photo panels (2026-12-03): a flat wall the scan cannot hold (the balcony's windows: glass, frames and blinds) is drawn
+// as a picture made from the real frames (scripts/test10/photo_panel.py), and the scan's own splats of that wall are
+// cut out within the panel's "cut" box, for the eye and the mirror alike. At most two boxes.
+const PANELS = Q.has("nopanel") ? [] : (scene.panels || []);
+const cutIds = [0, 1].map((i) => [app.graphicsDevice.scope.resolve("uCutA" + i), app.graphicsDevice.scope.resolve("uCutB" + i)]);
+cutIds.forEach(([a, b], i) => { const c = PANELS[i] && PANELS[i].cut; a.setValue(c ? new Float32Array(c.slice(0, 3)) : new Float32Array([1e9, 1e9, 1e9])); b.setValue(c ? new Float32Array(c.slice(3, 6)) : new Float32Array([-1e9, -1e9, -1e9])); });
+if (((scene.mirrors || []).length && !Q.has("nomirror") || PANELS.length) && ent.gsplat.setWorkBufferModifier) ent.gsplat.setWorkBufferModifier({ glsl: `
+uniform vec4 uMirrorClip;
+uniform vec3 uCutA0; uniform vec3 uCutB0; uniform vec3 uCutA1; uniform vec3 uCutB1;
+void modifySplatCenter(inout vec3 center) {}
+void modifySplatRotationScale(vec3 originalCenter, vec3 modifiedCenter, inout vec4 rotation, inout vec3 scale) {}
+void modifySplatColor(vec3 center, inout vec4 color) {
+  if (dot(uMirrorClip.xyz, center) < uMirrorClip.w) color.a = 0.0;
+  if (all(greaterThan(center, uCutA0)) && all(lessThan(center, uCutB0))) color.a = 0.0;
+  if (all(greaterThan(center, uCutA1)) && all(lessThan(center, uCutB1))) color.a = 0.0;
+}
+` });
+// the cell's row in the table (the nearest baked cell within two cells; -1: no table here, everything counts as seen)
+function visSet(x, z) {
+  const i = Math.floor((x - VIS.x0) / VIS.cell), j = Math.floor((z - VIS.z0) / VIS.cell);
+  let best = -1, bd = 99;
+  for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) {
+    const a = i + di, b = j + dj;
+    if (a < 0 || b < 0 || a >= VIS.gw || b >= VIS.gh) continue;
+    const s = VIS.grid[b * VIS.gw + a], d = di * di + dj * dj;
+    if (s >= 0 && d < bd) { bd = d; best = s; }
+  }
+  return best;
+}
+// the side planes of a camera's view, opened by a margin: [nx, ny, nz, d], inside where n.p + d >= 0
+function viewPlanes(node, margin, lead = 0) {
+  const f = node.forward.clone(), r = node.right.clone(), u = node.up.clone(), e = node.getPosition();
+  const hv = node.camera.fov * Math.PI / 360, hh = Math.atan(Math.tan(hv) * canvas.width / Math.max(1, canvas.height));
+  const P = [];
+  // the right side, the left side (a positive lead is a turn to the left), down, up
+  for (const [ang, ax, sg, more] of [[hh, r, -1, margin + Math.max(0, -lead)], [hh, r, 1, margin + Math.max(0, lead)], [hv, u, -1, margin * 0.5], [hv, u, 1, margin * 0.5]]) {
+    const a = Math.min(ang + more, 1.55), s = Math.sin(a), c = Math.cos(a);   // (side planes only hold a view narrower than a half-space each side)
+    const nx = f.x * s + sg * ax.x * c, ny = f.y * s + sg * ax.y * c, nz = f.z * s + sg * ax.z * c;
+    P.push([nx, ny, nz, -(nx * e.x + ny * e.y + nz * e.z)]);
+  }
+  return P;
+}
+const boxInside = (P, b, o) => {
+  for (const p of P) if (p[0] * (p[0] >= 0 ? b[o + 3] : b[o]) + p[1] * (p[1] >= 0 ? b[o + 4] : b[o + 1]) + p[2] * (p[2] >= 0 ? b[o + 5] : b[o + 2]) + p[3] < 0) return false;
+  return true;
+};
+// the blocks seen from any standing cell within reach metres of a place: what a step in any direction can show
+function seenAround(x, z, reach) {
+  const un = new Uint8Array(VIS.nb), R = Math.round(reach / VIS.cell), i0 = Math.floor((x - VIS.x0) / VIS.cell), j0 = Math.floor((z - VIS.z0) / VIS.cell);
+  for (let j = Math.max(0, j0 - R); j <= Math.min(VIS.gh - 1, j0 + R); j++) for (let i = Math.max(0, i0 - R); i <= Math.min(VIS.gw - 1, i0 + R); i++) {
+    const row = VIS.grid[j * VIS.gw + i];
+    if (row >= 0 && (i - i0) * (i - i0) + (j - j0) * (j - j0) <= R * R) for (let t = 0, o = row * VIS.nb; t < VIS.nb; t++) un[t] |= VIS.sets[o + t];
+  }
+  return un;
+}
+const worlds = new Map(), managers = new Map();              // the engine's scan state per camera: "eye" and "mirror eye"
+const hooked = new WeakSet();
+function hookScan() {
+  const dir = app.renderer.gsplatDirector;
+  if (!dir || !dir.camerasMap) return;
+  dir.camerasMap.forEach((data, camera) => {
+    const name = camera.node && camera.node.name;
+    data.layersMap.forEach((ld) => {
+      const w = ld.gsplatManager && ld.gsplatManager.world;
+      if (!w || !w._octreeInstances) return;
+      worlds.set(name, w); managers.set(name, ld.gsplatManager);
+      const wb = w._workBuffer;
+      if (wb && !wb.__cut) {                                  // every copy into this camera's buffer runs with its own cut
+        wb.__cut = true;
+        if (name === "mirror eye") w._workBufferRebuildRequired = true;   // what it copied before this hook was uncut
+        for (const fn of ["render", "renderColor"]) { const run = wb[fn].bind(wb); wb[fn] = (...a) => { clipId.setValue(name === "mirror eye" && mirState.clip ? mirState.clip : NOCLIP); const r = run(...a); clipId.setValue(NOCLIP); return r; }; }
+      }
+      if (VIS) w._octreeInstances.forEach((inst) => { if (!hooked.has(inst)) { hooked.add(inst); hookInstance(inst, name === "mirror eye"); } });
+    });
+  });
+}
+function hookInstance(inst, isMirror) {
+  const nb = inst.octree.nodeBoundsMinMax, n = inst.octree.nodes.length, map = new Int32Array(n).fill(-1);
+  // the engine's blocks matched to the table's by their boxes
+  const key = (a, o) => { let s = ""; for (let i = 0; i < 6; i++) s += Math.round(a[o + i] * 200) + ","; return s; };
+  const idx = new Map();
+  for (let k = 0; k < VIS.n; k++) idx.set(key(VIS.bounds, k * 6), k);
+  let miss = 0;
+  for (let k = 0; k < n; k++) {
+    let v = idx.get(key(nb, k * 6));
+    if (v === undefined) {
+      let bd = 0.02;
+      for (let t = 0; t < VIS.n; t++) { let d = 0; for (let i = 0; i < 6; i++) d += Math.abs(VIS.bounds[t * 6 + i] - nb[k * 6 + i]); if (d < bd) { bd = d; v = t; } }
+    }
+    if (v === undefined) miss++; else map[k] = v;
+  }
+  if (miss > n * 0.02) { console.warn("the visibility table is for another packing of the scan: " + miss + " of " + n + " blocks unmatched"); return; }
+  const cls = new Uint8Array(n), dist = new Float32Array(n);
+  inst.__cls = cls; inst.__dist = dist;
+  inst.evaluateNodeDistances = function (cameraNode) {
+    const infos = this.nodeInfos, e = cameraNode.getPosition(), ex = e.x, ey = e.y, ez = e.z;
+    const planes = isMirror ? mirState.planes : (weak ? viewPlanes(cameraNode, MARGIN, leadNow) : null);
+    const bits = isMirror ? VIS.msets : eyeState.bits, row = isMirror ? mirState.k : eyeState.set, off = isMirror ? row * VIS.nb : 0;
+    const blind = isMirror && row < 0;                       // no mirror is being looked at
+    for (let k = 0; k < n; k++) {
+      const o = k * 6;
+      const dx = Math.max(nb[o] - ex, 0, ex - nb[o + 3]), dy = Math.max(nb[o + 1] - ey, 0, ey - nb[o + 4]), dz = Math.max(nb[o + 2] - ez, 0, ez - nb[o + 5]);
+      let d = Math.sqrt(dx * dx + dy * dy + dz * dz), c = 0;
+      const t = map[k];
+      if (blind || (row >= 0 && t >= 0 && !(bits[off + (t >> 3)] >> (t & 7) & 1))) { c = 2; d = FAR3; }
+      else if (planes && !boxInside(planes, nb, o)) { c = 1; d = isMirror ? FAR3 : Math.max(d, sideNow()); }
+      // (a weak chip gave a small reflection half the detail until 2026-12-03: he saw the living room's mirror soft and
+      // "slightly glitched"; every file is in before the screen lifts now, and a reflection is drawn in full)
+      cls[k] = c; dist[k] = d;
+      infos[k].worldDistanceSq = d * d;
+    }
+    if (isMirror && !blind) {
+      // a small reflection takes at most a third of the budget (its nearest blocks at the 50% level, the rest
+      // coarser); one that fills the view takes most of it, in full
+      const full = mirState.big || !weak, ids = [], nodes = this.octree.nodes, lv = 0, cap = budget * (full ? 0.8 : 0.5);
+      for (let k = 0; k < n; k++) if (cls[k] === 0 && dist[k] < FAR2) ids.push(k);
+      ids.sort((p, q) => dist[p] - dist[q]);
+      let sum = 0;
+      for (const k of ids) { sum += nodes[k].lods[lv].count; if (sum > cap) { dist[k] = FAR2; infos[k].worldDistanceSq = FAR2 * FAR2; } }
+    }
+  };
+  inst.__map = map;
+  inst.needsLodUpdate = true;
+  if (inst.octree.assetLoader) inst.octree.assetLoader.maxConcurrentLoads = 3;
+}
+const askLod = () => worlds.forEach((w) => { w._framesTillFullUpdate = 0; w._octreeInstances.forEach((i) => { i.needsLodUpdate = true; }); });
+// On a computer the full-detail files of everything that can be seen from here, or from anywhere within a step
+// and a half, are fetched ahead, behind whatever the view itself is waiting for: the first look to the side or
+// back is sharp at once, and so is the next room on walking in.
+const warmKey = {};
+let warmSet = -2;
+// Nothing is fetched ahead before the first view stands in full: fetched at once, the files for everything around
+// (and what the mirrors show) shared the line with the first view's own, it waited for nearly the whole flat, and
+// through the published link the loading screen gave up first and showed a speckled blur (his laptop, 2026-12-02).
+function warm() {
+  const w = worlds.get("eye");
+  if (!w || TOUCH || !window.__ready || eyeState.set < 0 || eyeState.set === warmSet) return;
+  let done = false;
+  w._octreeInstances.forEach((inst) => {
+    if (!inst.__map) return;
+    const oc = inst.octree, req = new Map(), e = cam.getPosition(), nb = oc.nodeBoundsMinMax;
+    const un = seenAround(e.x, e.z, 1.75);
+    // and what a mirror seen from here shows, at the levels its camera draws: a reflection whose files were not there
+    // yet showed as a flat grey pane for a moment the first time one turned to it (2026-12-02, the laptop check)
+    const mun = new Uint8Array(VIS.nb);
+    for (let m = 0; m < VIS.nm; m++) if (VIS.mbits[eyeState.set] >> m & 1) for (let t = 0, o = m * VIS.nb; t < VIS.nb; t++) mun[t] |= VIS.msets[o + t];
+    inst.__map.forEach((t, k) => {
+      if (t < 0) return;
+      const inMirror = mun[t >> 3] >> (t & 7) & 1;
+      if (!(un[t >> 3] >> (t & 7) & 1) && !inMirror) return;
+      const o = k * 6, d = Math.hypot((nb[o] + nb[o + 3]) / 2 - e.x, (nb[o + 2] + nb[o + 5]) / 2 - e.z);
+      // (what only a mirror shows is fetched in full too: a reflection is drawn in full since 2026-12-03)
+      for (const lv of [0]) {
+        const fi = oc.nodes[k].lods[lv] ? oc.nodes[k].lods[lv].fileIndex : -1;
+        if (fi < 0 || oc.getFileResource(fi)) continue;
+        req.set(fi, Math.max(req.get(fi) ?? -1e9, -5 - d));     // nearer files first, all of them after the view's own
+      }
+    });
+    oc.submitRequests(warmKey, req); oc.flushRequests();
+    done = true;
+  });
+  if (done) warmSet = eyeState.set;
+}
+// Every file of every level, nearest first and behind whatever the view itself is waiting for; returns the share of
+// the flat's splats whose files are in (each file weighed by the splats it holds), or null before the scan is hooked.
+const allKey = {};
+let allSent = false;
+function fetchAll(resend) {
+  if (resend) allSent = false;                               // (asked again every few seconds: a request the loader dropped is not waited for in vain)
+  const w = worlds.get("eye");
+  if (!w) return null;
+  let have = 0, total = 0, any = false;
+  w._octreeInstances.forEach((inst) => {
+    if (!inst.__map) return;
+    any = true;
+    const oc = inst.octree, nb = oc.nodeBoundsMinMax, e = cam.getPosition(), req = new Map(), weight = new Map();
+    // (a file that has come is the engine's only once polled: getFileResource alone saw 64% of the flat when all of it was in)
+    const has = (fi) => (oc.pollFileResource ? oc.pollFileResource(fi) : !!oc.getFileResource(fi));
+    oc.nodes.forEach((nd, k) => {
+      const o = k * 6, d = Math.hypot((nb[o] + nb[o + 3]) / 2 - e.x, (nb[o + 2] + nb[o + 5]) / 2 - e.z);
+      nd.lods.forEach((l, lv) => {
+        if (!l || l.fileIndex < 0) return;
+        weight.set(l.fileIndex, (weight.get(l.fileIndex) || 0) + l.count);
+        if (!allSent && !has(l.fileIndex)) req.set(l.fileIndex, Math.max(req.get(l.fileIndex) ?? -1e9, -50 - d - lv));
+      });
+    });
+    weight.forEach((c, fi) => { total += c; if (has(fi)) have += c; });
+    if (!allSent && req.size) { oc.submitRequests(allKey, req); oc.flushRequests(); }
+  });
+  if (!any) return null;
+  allSent = true;
+  return total ? have / total : 1;
+}
+let visSig = "";
+function visTick() {
+  if (!streamed) return;
+  hookScan();
+  if (!VIS) return;
+  const q = (v, k) => Math.round(v / (TURN * k));
+  // the lead in three steps each way, so a turn that starts or stops is a new choice, a steady one is not
+  const want = Math.sign(turnRate) * Math.min(LEAD, Math.round(Math.abs(turnRate) * 0.45 / (LEAD / 2)) * (LEAD / 2));
+  leadNow = want;
+  const sig = eyeState.set + "|" + q(yaw, 1) + "|" + q(pitch, 0.5) + "|" + Math.round(cam.camera.fov) + "|" + mirState.k + "|" + (mirState.sig || "") + "|" + Math.round(leadNow / DEG);
+  if (sig !== visSig) { visSig = sig; askLod(); }
+  warm();
+}
+
+// ------------------------------------------------------------------ mirrors, drawn as live reflections
+// A scan learns a mirror as a second room behind the glass, right only from where the photos were taken; from
+// anywhere else it is smoke. So mirrors are left out of the scan's training, and here a second camera stands at
+// the eye's mirror image behind the glass and films the flat through it, every frame; the glass shows that
+// picture. What lies behind the glass is cut out of that camera's picture splat by splat (see uMirrorClip).
+// ------------------------------------------------------------------ photo panels
+// Each panel is a quad in the flat with a picture made from the real frames; it is drawn before the scan, so it hides
+// what lies behind it, and whatever stands in front of it (the sill, a chair) is drawn over it. The mirror camera
+// films it too. Its pictures are part of what the loading screen waits for.
+let panelLayer = null, mirrorPanelLayer = null, panelsReady = !PANELS.length;
+if (PANELS.length) {
+  const dev = app.graphicsDevice, layers = app.scene.layers, world = layers.getLayerByName("World");
+  panelLayer = new pc.Layer({ name: "Photo panels" });
+  layers.insert(panelLayer, layers.getOpaqueIndex(world));
+  // the mirror camera draws its own copy on a layer of its own: with one copy shared by both cameras, the eye's copy
+  // came out black whenever a mirror was being filmed (2026-12-03, found with ?nomirror)
+  mirrorPanelLayer = new pc.Layer({ name: "Photo panels (mirror)" });
+  layers.insert(mirrorPanelLayer, layers.getOpaqueIndex(world));
+  cam.camera.layers = cam.camera.layers.concat([panelLayer.id]);
+  // A panel may carry three pictures of its wall: square on (tex), and seen from each end (texA from larger z, texB from
+  // smaller z), with a map of the angle every texel of each was seen from (angles: red, green, blue for tex, texA,
+  // texB; 0 where that picture has nothing). Blinds of two fabric layers look different at a slant, so every point is
+  // drawn from the picture taken nearest to the angle the guest looks at it from (look test l, 2026-12-04). The angle
+  // is measured along the wall, as photo_panel.py --band: + where the eye stands at larger z. view_position is the
+  // engine's own, set for each camera, so the mirror's camera gets the angle its reflection is seen from.
+  const pmat = new pc.ShaderMaterial({
+    uniqueName: "photoPanel3",
+    attributes: { aPosition: pc.SEMANTIC_POSITION, aUv0: pc.SEMANTIC_TEXCOORD0 },
+    vertexGLSL: `attribute vec3 aPosition; attribute vec2 aUv0; uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec2 vUv; varying vec3 vWorld;
+      void main() { vUv = aUv0; vec4 w = matrix_model * vec4(aPosition, 1.0); vWorld = w.xyz; gl_Position = matrix_viewProjection * w; }`,
+    fragmentGLSL: `uniform sampler2D uPhoto; uniform sampler2D uPhotoA; uniform sampler2D uPhotoB; uniform sampler2D uAngles;
+      uniform vec3 view_position; uniform float uViews; uniform float uToward; uniform float uEdge; varying vec2 vUv; varying vec3 vWorld;
+      uniform float uUnits[12]; uniform float uNUnits; uniform vec3 uEnd0; uniform vec3 uEnd1;
+      float deg(float v) { return (v * 255.0 - 1.0) / 254.0 * 180.0 - 90.0; }
+      void main() {
+        vec3 c = texture2D(uPhoto, vUv).rgb;
+        if (uViews > 1.5) {
+          // the choice is made once for each window unit, at its middle: mixing two pictures inside one window drew
+          // its frames twice (they stand in front of the blinds, so each picture has them in another place)
+          float lo = 0.0, hi = 1.0;
+          for (int i = 0; i < 12; i++) {
+            if (float(i) < uNUnits) { float k = uUnits[i]; if (k <= vUv.x) lo = max(lo, k); else hi = min(hi, k); }
+          }
+          float uc = uNUnits > 0.5 ? 0.5 * (lo + hi) : vUv.x;
+          vec3 at = uNUnits > 0.5 ? mix(uEnd0, uEnd1, uc) : vWorld;
+          vec3 d = view_position - at;
+          float th = degrees(atan(d.z, d.x * uToward));
+          vec4 an = texture2D(uAngles, uNUnits > 0.5 ? vec2(uc, 0.5) : vUv);
+          float tS = deg(an.r), tA = deg(an.g), tB = deg(an.b);
+          if (an.g > 0.5 / 255.0 && th > tS) {
+            float t = smoothstep(0.5 - uEdge, 0.5 + uEdge, clamp((th - tS) / max(tA - tS, 1.0), 0.0, 1.0));
+            c = mix(c, texture2D(uPhotoA, vUv).rgb, t);
+          } else if (an.b > 0.5 / 255.0 && th < tS) {
+            float t = smoothstep(0.5 - uEdge, 0.5 + uEdge, clamp((tS - th) / max(tS - tB, 1.0), 0.0, 1.0));
+            c = mix(c, texture2D(uPhotoB, vUv).rgb, t);
+          }
+        }
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+  });
+  pmat.cull = pc.CULLFACE_NONE;
+  pmat.update();
+  // how a unit changes from one picture to the next as the guest's angle passes the middle between them: 0.5 an even
+  // blend over the whole range, 0.06 a short fade (two pictures of one window are seen together only briefly)
+  const panelEdge = Q.has("pedge") ? +Q.get("pedge") : 0.06;
+  // the picture's smaller copies (what is drawn when it is far or seen aslant) are made here, each half the last:
+  // left to the engine they were sometimes never made on the Intel graphics, and the panel was drawn black at a
+  // distance or at a slant (2026-12-03). The picture's sides are powers of two. An angle map keeps its exact values:
+  // no smaller copies, no smoothing between texels.
+  const panelTexture = (img, exact) => {
+    const levels = [];
+    let w = img.naturalWidth, h = img.naturalHeight, src = img;
+    while (true) {
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(src, 0, 0, w, h);
+      levels.push(c);
+      if (exact || (w === 1 && h === 1)) break;
+      src = c; w = Math.max(1, w >> 1); h = Math.max(1, h >> 1);
+    }
+    return new pc.Texture(dev, { width: img.naturalWidth, height: img.naturalHeight, format: pc.PIXELFORMAT_RGBA8, mipmaps: !exact, levels,
+      minFilter: exact ? pc.FILTER_NEAREST : pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: exact ? pc.FILTER_NEAREST : pc.FILTER_LINEAR,
+      addressU: pc.ADDRESS_CLAMP_TO_EDGE, addressV: pc.ADDRESS_CLAMP_TO_EDGE, anisotropy: exact ? 1 : 8 });
+  };
+  const views = !Q.has("pone");                                 // ?pone: the square-on picture alone (look test k)
+  let left = PANELS.length;
+  for (const P of PANELS) {
+    const mesh = new pc.Mesh(dev);
+    mesh.setPositions(P.quad.flat());
+    mesh.setUvs(0, P.flipV ? [0, 1, 1, 1, 1, 0, 0, 0] : [0, 0, 1, 0, 1, 1, 0, 1]);
+    mesh.setIndices([0, 1, 2, 0, 2, 3]);
+    mesh.update();
+    const ents = [];
+    for (const layer of [panelLayer, mirrorPanelLayer]) {
+      const e = new pc.Entity(layer === panelLayer ? "photo panel" : "photo panel (mirror)");
+      e.addComponent("render", { meshInstances: [new pc.MeshInstance(mesh, pmat)], layers: [layer.id] });
+      e.enabled = false;                                       // until its picture is in
+      app.root.addChild(e);
+      ents.push(e);
+    }
+    // every picture of the panel is loaded before it is shown; a missing extra picture leaves the square-on one alone
+    const three = views && P.texA && P.texB && P.angles;
+    const want = three ? [["uPhoto", P.tex], ["uPhotoA", P.texA], ["uPhotoB", P.texB], ["uAngles", P.angles, true]] : [["uPhoto", P.tex]];
+    const got = {};
+    let pending = want.length, broken = false;
+    const finish = () => {
+      if (--pending > 0) return;
+      for (const e of ents) {
+        const mi = e.render.meshInstances[0];
+        const ok = !broken || got.uPhoto;
+        if (!ok) continue;
+        const many = three && !broken;
+        for (const [name] of want) mi.setParameter(name, got[name] || got.uPhoto);
+        if (!many) { mi.setParameter("uPhotoA", got.uPhoto); mi.setParameter("uPhotoB", got.uPhoto); mi.setParameter("uAngles", got.uPhoto); }
+        mi.setParameter("uViews", many ? 3 : 1);
+        mi.setParameter("uToward", P.toward || 1);
+        mi.setParameter("uEdge", panelEdge);
+        // units: where the window posts cut the picture, as shares of its width (scene.json); the middle of its height
+        // at both ends of the picture places a unit's middle in the flat
+        const units = (P.units || []).slice(0, 12), q = P.quad;
+        const u12 = new Float32Array(12); units.forEach((v, i) => { u12[i] = v; });
+        mi.setParameter("uUnits[0]", u12);
+        mi.setParameter("uNUnits", Q.has("pall") ? 0 : units.length);
+        mi.setParameter("uEnd0", new Float32Array([0, 1, 2].map((i) => (q[0][i] + q[3][i]) / 2)));
+        mi.setParameter("uEnd1", new Float32Array([0, 1, 2].map((i) => (q[1][i] + q[2][i]) / 2)));
+        e.enabled = true;
+      }
+      if (--left === 0) panelsReady = true;
+    };
+    for (const [name, src, exact] of want) {
+      const img = new Image();
+      img.onload = () => { got[name] = panelTexture(img, exact); finish(); };
+      img.onerror = () => { console.warn("photo panel picture missing: " + src); broken = true; finish(); };
+      img.src = src;
+    }
+  }
+}
+
+const mirrors = [];
+let updateMirror = () => {};
+if ((scene.mirrors || []).length && !Q.has("nomirror")) {
+  const dev = app.graphicsDevice, layers = app.scene.layers, world = layers.getLayerByName("World");
+  const glassLayer = new pc.Layer({ name: "Mirror glass" });
+  layers.insert(glassLayer, layers.getOpaqueIndex(world));          // drawn before the scan, so it hides what is behind
+  cam.camera.layers = cam.camera.layers.concat([glassLayer.id]);
+  // (?rt= or "weakMirror" in scene.json sets a weak chip's size: at 0.6 a reflection keeps 0.64 to 0.87 of its fine detail)
+  // A computer's weak chip films the reflection at full size since 2026-12-02: at 0.6 the mirror views were the looks
+  // under the bar (0.79 to 0.91 of the fine detail kept); full size passes all of them for about 9 ms a frame, only
+  // while a mirror is in view. A phone keeps 0.6.
+  const rtScale = weak ? +(Q.get("rt") || 0) || scene.weakMirror || (TOUCH ? 0.6 : 1) : 1;   // one size always: a change of size was a blank flash near the glass
+  const makeTarget = (w, h) => {
+    const tex = new pc.Texture(dev, { width: w, height: h, format: pc.PIXELFORMAT_RGBA8, mipmaps: false,
+      minFilter: pc.FILTER_LINEAR, magFilter: pc.FILTER_LINEAR, addressU: pc.ADDRESS_CLAMP_TO_EDGE, addressV: pc.ADDRESS_CLAMP_TO_EDGE });
+    return new pc.RenderTarget({ colorBuffer: tex, depth: true });
+  };
+  let rt = makeTarget(64, 64);
+  const mcam = new pc.Entity("mirror eye");
+  mcam.addComponent("camera", { layers: [world.id].concat(mirrorPanelLayer ? [mirrorPanelLayer.id] : []), renderTarget: rt, priority: -1, clearColor: new pc.Color(0.42, 0.40, 0.37), nearClip: 0.03, farClip: 300, fov: 60 });   // an empty frame is wall grey, not a black hole
+  app.root.addChild(mcam);
+  mcam.enabled = false;
+  const mat = new pc.ShaderMaterial({
+    uniqueName: "mirrorGlass",
+    attributes: { aPosition: pc.SEMANTIC_POSITION },
+    vertexGLSL: `attribute vec3 aPosition; uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec3 vWorld;
+      void main() { vec4 w = matrix_model * vec4(aPosition, 1.0); vWorld = w.xyz; gl_Position = matrix_viewProjection * w; }`,
+    // A pane that stands in front of the reflecting plane (a wardrobe's front sliding door, 4.5 cm out) shows what the
+    // plane shows along the same line of sight: the eye's ray is carried on to the plane and the reflection is read
+    // there, so it runs on across the doors' join without a jump, while each pane keeps its own depth and edges.
+    fragmentGLSL: `uniform sampler2D uReflection; uniform mat4 uMirrorVP; uniform float uGain; uniform vec3 uEye; uniform vec4 uPlane; varying vec3 vWorld;
+      void main() { vec3 dir = vWorld - uEye; float den = dot(uPlane.xyz, dir);
+        vec3 p = abs(den) > 1e-6 ? uEye + dir * ((uPlane.w - dot(uPlane.xyz, uEye)) / den) : vWorld;
+        vec4 c = uMirrorVP * vec4(p, 1.0); vec2 uv = c.xy / c.w * 0.5 + 0.5;
+        gl_FragColor = vec4(texture2D(uReflection, uv).rgb * uGain, 1.0); }`,
+  });
+  mat.cull = pc.CULLFACE_NONE;
+  mat.setParameter("uGain", 0.93);
+  mat.update();
+  for (const m of scene.mirrors) {
+    const q = m.quad.map((p) => new pc.Vec3(p[0], p[1], p[2])), n = new pc.Vec3(m.n[0], m.n[1], m.n[2]).normalize();
+    const lift = n.clone().mulScalar(0.004);
+    const mesh = new pc.Mesh(dev);
+    // the glass: the quad itself, or its "parts" (one pane per sliding door, each at its own depth, all showing the
+    // one reflection made about the quad's plane)
+    const panes = (m.parts || [m.quad]).map((pq) => pq.map((p) => new pc.Vec3(p[0], p[1], p[2])));
+    mesh.setPositions(panes.flatMap((pq) => pq.flatMap((p) => [p.x + lift.x, p.y + lift.y, p.z + lift.z])));
+    mesh.setIndices(panes.flatMap((pq, i) => [0, 1, 2, 0, 2, 3].map((k) => k + 4 * i)));
+    mesh.update();
+    const e = new pc.Entity("mirror");
+    e.addComponent("render", { meshInstances: [new pc.MeshInstance(mesh, mat)], layers: [glassLayer.id] });
+    e.enabled = false;
+    app.root.addChild(e);
+    const box = new Float32Array(6);
+    for (let i = 0; i < 3; i++) { const a = panes.flat().concat(q).map((p) => [p.x, p.y, p.z][i]); box[i] = Math.min(...a) - 0.02; box[i + 3] = Math.max(...a) + 0.02; }
+    // clip: how far in front of the reflecting plane the reflection begins. A wardrobe's two sliding doors stand
+    // 4.5 cm apart and share the back door's plane, so the front door's own frame and dark panel would be reflected
+    // in it (with one pane for both they also stood in front of the glass, a ragged dark band over the mirror's lower
+    // edge, 2026-12-02). "clip" in scene.json moves the cut out past the front door; nothing real stands that close.
+    const clip = Q.has("mclip") ? +Q.get("mclip") : m.clip ?? 0.01;
+    mirrors.push({ q, n, d: n.dot(q[0]), clip, e, box, c: q.reduce((s, p) => s.add(p), new pc.Vec3()).mulScalar(0.25) });
+  }
+  // The mirror camera stands behind the glass, so everything between it and the glass (the wardrobe's inside, the
+  // wall, and whatever junk the scan left in the unseen space behind) would be filmed in front of the room. A
+  // near plane laid on the mirror does not help: the engine clamps every splat's depth so that none is ever
+  // clipped (the first live mirrors had it, and bright cyan junk from behind the wardrobe sat in every
+  // reflection). So the cut is made per splat, where the engine copies the scan into the buffer it draws from:
+  // in the mirror camera's buffer a splat behind the glass gets no opacity (uMirrorClip, set in hookScan).
+  mcam.camera.calculateProjection = (M) => {
+    const m = M.data, f = 1 / Math.tan(mcam.camera.fov * Math.PI / 360), aspect = rt.width / rt.height, n0 = 0.03, f0 = 300;
+    m.fill(0);
+    m[0] = f / aspect; m[5] = f; m[10] = (f0 + n0) / (n0 - f0); m[11] = -1; m[14] = 2 * f0 * n0 / (n0 - f0);
+  };
+  const mirrorVP = new pc.Mat4(), viewM = new pc.Mat4(), projM = new pc.Mat4(), tmp = new pc.Vec3();
+  const onScreen = (mir) => {
+    let inside = 0;
+    for (const p of mir.q) { cam.camera.worldToScreen(p, tmp); if (tmp.z > 0 && tmp.x > -50 && tmp.y > -50 && tmp.x < canvas.clientWidth + 50 && tmp.y < canvas.clientHeight + 50) inside++; }
+    return inside;
+  };
+  // The mirror camera films the flat a second time, so it runs only while a mirror is really looked at: the eye
+  // in front of the glass, the glass inside the view, and (by the table) not hidden behind a wall. Before
+  // 2026-11-16 it ran whenever the eye was in front of a mirror's plane, which is nearly everywhere in the flat,
+  // and doubled the work of every frame.
+  updateMirror = () => {
+    // (started well before the glass enters the view: its first frames after a start can be empty, and a mirror
+    // that flashed black as one turned towards it was one of the glitches of 2026-11-17)
+    // On a weak chip the second filming is dear, so there it starts 15 degrees ahead, and further on the side the
+    // head is turning to; a strong card films every mirror the guest could turn to.
+    const eye = cam.getPosition(), view = weak ? viewPlanes(cam, 35 * DEG, leadNow) : null;   // (15 degrees until 2026-12-03)
+    let best = null, bestScore = 0, bestK = -1;
+    mirrors.forEach((mir, k) => {
+      const side = mir.n.dot(eye) - mir.d;
+      const seen = side > 0.02 && (!view || boxInside(view, mir.box, 0)) && (!VIS || eyeState.set < 0 || (VIS.mbits[eyeState.set] >> k & 1) === 1);
+      const score = seen ? onScreen(mir) + 1 / (1 + side) : 0;
+      if (score > bestScore) { bestScore = score; best = mir; bestK = k; }
+    });
+    // The glass is on whenever its mirror is the one being filmed, from the first frame. From 2026-12-02 it waited for
+    // the mirror camera's first picture, and until then the scan's own reflection showed: the filmer himself, learned
+    // behind the glass (a black shape in the bathroom mirror and a blur in the wardrobe, his verdict on build i). Every
+    // file is in before the screen lifts now, and the camera starts 35 degrees before the glass comes into view.
+    mirrors.forEach((mir) => { mir.e.enabled = mir === best; });
+    if (bestK >= 0 && bestK !== mirState.clipK) {             // another mirror than last time: its camera's buffer is cut by another plane
+      mirState.clipK = bestK;
+      mirState.clip = new Float32Array([best.n.x, best.n.y, best.n.z, best.d + best.clip]);
+      const mw = worlds.get("mirror eye");
+      if (mw) mw._workBufferRebuildRequired = true;
+    }
+    mirState.k = bestK;
+    if (!best) { mcam.enabled = false; mirState.planes = null; mirState.sig = ""; return; }
+    // how much of the screen the glass takes: a mirror one stands in front of is the picture, and gets full detail
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, behind = false;
+    for (const p of best.q) { cam.camera.worldToScreen(p, tmp); if (tmp.z <= 0) behind = true; x0 = Math.min(x0, tmp.x); x1 = Math.max(x1, tmp.x); y0 = Math.min(y0, tmp.y); y1 = Math.max(y1, tmp.y); }
+    const cw = canvas.clientWidth, chh = canvas.clientHeight;
+    const share = behind ? 1 : Math.max(0, Math.min(cw, x1) - Math.max(0, x0)) * Math.max(0, Math.min(chh, y1) - Math.max(0, y0)) / Math.max(1, cw * chh);
+    mirState.big = share > (mirState.big ? 0.22 : 0.3);        // (two thresholds, so it does not flicker at the edge)
+    const scale = rtScale;
+    const w = Math.max(64, Math.round(canvas.width * scale)), h = Math.max(64, Math.round(canvas.height * scale));
+    if (rt.width !== w || rt.height !== h) { rt.destroyTextureBuffers && rt.destroyTextureBuffers(); rt.destroy(); rt = makeTarget(w, h); mcam.camera.renderTarget = rt; }
+    const { n, d } = best, refl = (v, point) => { const k = 2 * (n.dot(v) - (point ? d : 0)); return new pc.Vec3(v.x - k * n.x, v.y - k * n.y, v.z - k * n.z); };
+    const E2 = refl(eye, true), f2 = refl(cam.forward, false), u2 = refl(cam.up, false);
+    mcam.enabled = true;
+    mcam.setPosition(E2);
+    mcam.lookAt(E2.x + f2.x, E2.y + f2.y, E2.z + f2.z, u2.x, u2.y, u2.z);
+    mcam.camera.fov = cam.camera.fov;
+    viewM.copy(mcam.getWorldTransform()).invert();
+    mcam.camera.calculateProjection(projM);
+    mirrorVP.mul2(projM, viewM);
+    mat.setParameter("uReflection", rt.colorBuffer);
+    mat.setParameter("uMirrorVP", mirrorVP.data);
+    mat.setParameter("uEye", [eye.x, eye.y, eye.z]);
+    mat.setParameter("uPlane", [n.x, n.y, n.z, d]);
+    // what the mirror camera can show: the pyramid from the mirrored eye through the glass (a little wider), in
+    // front of the glass. The scan's blocks outside it are not drawn for the reflection.
+    const PY = [[n.x, n.y, n.z, -d + 0.05]], cx = best.c;
+    for (let i = 0; i < 4; i++) {
+      const a = best.q[i].clone().sub(cx).mulScalar(1.12).add(cx).sub(E2), b = best.q[(i + 1) % 4].clone().sub(cx).mulScalar(1.12).add(cx).sub(E2);
+      const pn = new pc.Vec3().cross(a, b).normalize();
+      if (pn.dot(cx.clone().sub(E2)) < 0) pn.mulScalar(-1);
+      PY.push([pn.x, pn.y, pn.z, -pn.dot(E2)]);
+    }
+    mirState.planes = PY;
+    mirState.sig = Math.round(E2.x * 12) + "," + Math.round(E2.y * 12) + "," + Math.round(E2.z * 12) + (mirState.big ? "B" : "");
+  };
+}
+
+// ------------------------------------------------------------------ keeping the frame rate
+// A streamed scan is drawn within a budget of splats. With the visibility table the budget is a ceiling: the
+// blocks in view are drawn in full and only when they would pass the ceiling do the farthest of them drop a
+// level. The floor of the budget is set so that a room's view always fits in full: the frame rate may give way
+// on a weak chip, the sharpness may not (the first version cut the budget down to 300 thousand whenever a frame
+// was slow, 1.5 seconds at a time, and the flat turned to smear). A single scan is drawn whole, and only its
+// resolution can give.
+// measured on his laptop's Intel graphics, 1921 x 879, the living room in full (2026-11-16): standing, 27 ms a frame
+// at 0.6 M splats in view, 29 at 1 M, 33 at 1.5 M, 37 at 1.7 M; at 60% of the render size 19 ms at 1.5 M. So what
+// gives way first is the render size (down to about three quarters, a little softness all over), then the budget,
+// and never below a floor that still holds a room's view in full.
+// That floor was too low for a whole flat (2026-12-02, his laptop): from the corridor door the living room's view needs
+// 1.9 million splats in full and from the balcony 2.3 million, so with 1.1 to 1.5 million most of the room fell to
+// the 50% and 10% levels, walls turned mottled until one walked up to them, and blocks changed level at every
+// step. Drawn in full the same views cost about the same time (Intel graphics, 1600 x 780: 33 to 54 ms against 23
+// to 63), since a coarse level's splats are fewer but larger and cover as many pixels. Measured over 266 views (the
+// check's looks, long views from every doorway, his screenshot places): the largest view needs 2.94 million in full
+// and 3.5 million with its side blocks at 50%, so a computer's weak chip holds 4.2 million and never fewer than 3.7
+// (at 3.2 million, 21 views lost a fifth of their detail; 4.2 costs no measurable time), and a slow frame gives up
+// resolution first. A phone keeps the old numbers.
+const B = Object.assign(VIS ? { weak: TOUCH || !weak ? 1500000 : 4200000, strong: 6000000, min: weak ? (TOUCH ? 800000 : 3700000) : 2500000, max: weak ? (TOUCH ? 1800000 : 4600000) : 7500000 }
+  : { weak: 1000000, strong: 3000000, min: 300000, max: 5000000 }, scene.budget || {});
+const budget0 = +(Q.get("budget") || 0) || (weak ? B.weak : B.strong);
+let budget = budget0;
+const setBudget = (n) => { budget = Math.round(clamp(n, B.min, B.max)); if (streamed && G) G.splatBudget = budget; };
+if (Q.has("budget")) { if (streamed && G) G.splatBudget = budget; } else setBudget(budget);
+const ratioMax = app.graphicsDevice.maxPixelRatio, ratioMin = Math.min(ratioMax, Math.max(0.75, ratioMax * 0.72));
+let ratio = ratioMax;
+const setRatio = (r) => { r = clamp(r, VIS || !streamed ? ratioMin : ratioMax, ratioMax); if (Math.abs(r - ratio) > 0.005) { ratio = r; app.graphicsDevice.maxPixelRatio = ratio; app.resizeCanvas(); } };
+if (!Q.has("budget") && !Q.has("dpr") && !(scene.full && !weak)) {
+  const dts = [];
+  let since = 0, slow = 0, fast = 0;                             // (two measures in a row before anything is changed)
+  app.on("update", (dt) => {
+    if (frozen || document.hidden || dt > 0.25) return;          // a hidden or covered window ticks once a second: no measure
+    dts.push(dt); since += dt;
+    if (since < 2 || dts.length < 20) return;
+    dts.sort((a, b) => a - b);
+    const ms = dts[dts.length >> 1] * 1000;                       // the middle frame: one slow frame while files load says nothing
+    dts.length = 0; since = 0;
+    slow = ms > 40 ? slow + 1 : 0; fast = ms < 24 ? fast + 1 : 0;
+    if (!streamed) {
+      if (ms > 30) setRatio(Math.max(0.6, ratio * 0.9)); else if (ms < 15) setRatio(ratio * 1.05);
+    } else if (slow >= 2) {                                       // under 25 frames a second for 4 s: extra budget goes first, then size
+      slow = 0;
+      if (budget > budget0) setBudget(Math.max(budget0, budget * 0.92));
+      else if (ratio > ratioMin + 0.01) setRatio(ratio * 0.92);
+      else setBudget(budget * 0.92);
+    } else if (fast >= 2) {                                       // over 40 a second for 4 s: detail back first, then size, then more
+      fast = 0;
+      if (budget < budget0) setBudget(Math.min(budget0, budget * 1.08));
+      else if (ratio < ratioMax - 0.005) setRatio(ratio * 1.05);
+      else if (budget < B.max) { const s = stats(); if (s.inView > s.inViewFull) setBudget(budget * 1.08); }   // only when the view wants it
+    }
+  });
+}
+
+// ------------------------------------------------------------------ the floor one may stand on
+let walk = null;
+if (scene.walk) {
+  const im = await createImageBitmap(await (await fetch(scene.walk.file)).blob());
+  const cv = new OffscreenCanvas(im.width, im.height), cx = cv.getContext("2d");
+  cx.drawImage(im, 0, 0);
+  const px = cx.getImageData(0, 0, im.width, im.height).data, g = new Uint8Array(im.width * im.height);
+  for (let i = 0; i < g.length; i++) g[i] = px[i * 4] > 127 ? 1 : 0;
+  walk = { g, w: im.width, h: im.height, x0: scene.walk.x0, z0: scene.walk.z0, cell: scene.walk.cell };
+}
+const free = (x, z) => { if (!walk) return true; const i = Math.floor((x - walk.x0) / walk.cell), j = Math.floor((z - walk.z0) / walk.cell); return i >= 0 && j >= 0 && i < walk.w && j < walk.h && walk.g[j * walk.w + i] === 1; };
+
+// ------------------------------------------------------------------ the eye
+const s0 = scene.start || { E: [0, 1.55, 0], yaw: 0, pitch: 0 };
+let eyeH = s0.E[1], E = [s0.E[0], eyeH, s0.E[2]], yaw = s0.yaw || 0, pitch = s0.pitch || 0, fovLong = 78 * Math.PI / 180;
+const keys = new Set(), stick = { on: false, id: -1, x: 0, y: 0, ox: 0, oy: 0 };
+let look = null, placedAt = performance.now(), placedYaw = yaw;
+function place() {
+  const cp = Math.cos(pitch), f = [cp * Math.sin(yaw), Math.sin(pitch), cp * Math.cos(yaw)], y = E[1] + jumpY;
+  cam.setPosition(E[0], y, E[2]);
+  cam.lookAt(E[0] + f[0], y + f[1], E[2] + f[2], 0, 1, 0);
+  const aspect = canvas.width / Math.max(1, canvas.height);
+  cam.camera.fov = (aspect >= 1 ? 2 * Math.atan(Math.tan(fovLong / 2) / aspect) : fovLong) * 180 / Math.PI;
+  if (VIS) {
+    const row = visSet(E[0], E[2]);
+    if (row !== eyeState.set || !eyeState.bits) { eyeState.set = row; eyeState.bits = seenAround(E[0], E[2], 0.75); }
+  }
+  const now = performance.now(), dtp = Math.min(0.2, Math.max(0.004, (now - placedAt) / 1000));
+  turnRate = turnRate * 0.6 + ((yaw - placedYaw) / dtp) * 0.4;
+  if (Math.abs(turnRate) < 0.05) turnRate = 0;
+  placedAt = now; placedYaw = yaw;
+  updateMirror();
+  visTick();
+}
+function move(dx, dz) {
+  const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.04));
+  let moved = false;
+  for (let i = 0; i < n; i++) {
+    const sx = dx / n, sz = dz / n;
+    if (free(E[0] + sx, E[2] + sz)) { E[0] += sx; E[2] += sz; moved = true; }
+    else if (free(E[0] + sx, E[2])) { E[0] += sx; moved = true; }
+    else if (free(E[0], E[2] + sz)) { E[2] += sz; moved = true; }
+    else break;
+  }
+  return moved;
+}
+// A frozen picture never stays silent (2026-12-04, build l: "I opened the link but can't move", the room shown and
+// nothing moving, while the same link walked in another tab): an error in a frame, or frames so slow that nothing
+// seems to move, is said in the corner note, so the next report says which.
+let slowSince = 0, slowShown = false, errShown = false, frameAt = performance.now(), frameGaps = [];
+function frameWatch() {
+  const now = performance.now(), gap = now - frameAt;
+  frameAt = now;
+  if (document.hidden || frozen) { frameGaps = []; return; }
+  frameGaps.push(gap); if (frameGaps.length > 20) frameGaps.shift();
+  const med = [...frameGaps].sort((a, b) => a - b)[frameGaps.length >> 1] || 0;
+  if (frameGaps.length >= 10 && med > 200) {
+    if (!slowSince) slowSince = now;
+    if (!slowShown && now - slowSince > 3000 && window.__ready) {
+      slowShown = true;
+      $("gfx").textContent = "The graphics are busy: " + (1000 / med).toFixed(1) + " frames a second. Close other 3D pages or apps.";
+      $("gfx").hidden = false;
+    }
+  } else slowSince = 0;
+}
+function frameError(err) {
+  if (errShown) return;
+  errShown = true;
+  console.error(err);
+  $("gfx").textContent = "Error: " + String(err && err.message || err).slice(0, 160);
+  $("gfx").hidden = false;
+}
+app.on("update", (dt) => { try { frameWatch(); step(dt); } catch (err) { frameError(err); } });
+function step(dt) {
+  // (a step follows the clock down to 10 frames a second; held at 20, a slow moment while files arrived made walking
+  // crawl, "I cannot move at all", 2026-12-02)
+  dt = Math.min(0.1, dt);
+  if (!frozen) {
+    let fx = 0, fz = 0;
+    if (keys.has("w") || keys.has("arrowup")) fz += 1;
+    if (keys.has("s") || keys.has("arrowdown")) fz -= 1;
+    if (keys.has("d")) fx += 1;
+    if (keys.has("a")) fx -= 1;
+    if (keys.has("arrowright")) yaw -= 1.9 * dt;
+    if (keys.has("arrowleft")) yaw += 1.9 * dt;
+    if (stick.on) { fx += stick.x; fz -= stick.y; }
+    const mag = Math.hypot(fx, fz);
+    if (mag > 0.05) {
+      target = null;
+      const sp = (keys.has("shift") ? 3.0 : 1.5) * Math.min(1, mag) * dt, s = Math.sin(yaw), c = Math.cos(yaw);
+      move((s * fz - c * fx) / mag * sp, (c * fz + s * fx) / mag * sp);
+    } else if (target) {
+      const dx = target[0] - E[0], dz = target[1] - E[2], l = Math.hypot(dx, dz), sp = 1.7 * dt;
+      if (l < 0.03 || !move(dx / l * Math.min(sp, l), dz / l * Math.min(sp, l))) target = null;
+    }
+    if (jumpY > 0 || jumpV > 0) { jumpV -= 9.8 * dt; jumpY = Math.max(0, jumpY + jumpV * dt); if (jumpY === 0) jumpV = 0; }
+  }
+  place();
+}
+
+// ------------------------------------------------------------------ input
+let hintShown = true;
+function touched() { if (hintShown) { hintShown = false; setTimeout(() => { $("hint").style.opacity = "0"; }, 3500); } }
+// A key is read by where it sits on the keyboard, not by the letter it types (2026-12-04: on his Bulgarian layout W
+// types "в", so W A S D did nothing while Space jumped). e.code is the same in every layout: KeyW, Space, ArrowUp.
+const keyName = (e) => {
+  const c = e.code || "";
+  if (/^Key[A-Z]$/.test(c)) return c.slice(3).toLowerCase();
+  if (c === "Space") return " ";
+  if (c.startsWith("Arrow")) return c.toLowerCase();
+  if (c.startsWith("Shift")) return "shift";
+  return (e.key || "").toLowerCase();
+};
+addEventListener("keydown", (e) => { const k = keyName(e); if (k === " ") { if (jumpY === 0) jumpV = 3.1; e.preventDefault(); } else keys.add(k); if (k.startsWith("arrow")) e.preventDefault(); touched(); });
+addEventListener("keyup", (e) => keys.delete(keyName(e)));
+addEventListener("blur", () => keys.clear());
+// the mouse turns the view like in a game once the page holds it; where a browser will not give the mouse
+// over (some embedded views), dragging turns the view instead
+const canLock = !TOUCH && !!canvas.requestPointerLock;
+let lockFailed = false;                          // the browser would not give the mouse over: drag to look instead
+const noLock = () => { if (lockFailed) return; lockFailed = true; $("hint").textContent = "Drag to look. W A S D or the arrow keys to walk. Space jumps."; $("hint").style.opacity = "1"; };
+// While a browser holds the mouse it keeps putting the hidden pointer back in the middle of the window, and on
+// Windows that jump now and then comes through as a movement of its own: the view snaps back to where it was
+// looking (Kaloyan, 2026-11-25: "it returns the mouse to a certain place"). So the mouse is asked for raw
+// (unadjustedMovement: the device's own counts, no putting back, no acceleration), and where a browser has no
+// raw mouse, a movement far larger than those before it that points the other way is dropped as not the hand's.
+// A refused request is not the end either: a browser refuses for a second after Esc, and the old page then
+// stayed in drag mode for good. Only two refusals in a row with no success between them mean "drag to look".
+let lockRaw = true, lockByPromise = false, lockRefused = 0, mAvg = 0, mdx = 0, mdy = 0;
+function lockMouse() {
+  let p;
+  try { p = canvas.requestPointerLock(lockRaw ? { unadjustedMovement: true } : undefined); } catch (err) { if (lockRaw) { lockRaw = false; lockMouse(); } else noLock(); return; }
+  if (p && p.then) {
+    lockByPromise = true;
+    p.catch((err) => {
+      if (lockRaw && err && err.name === "NotSupportedError") { lockRaw = false; lockMouse(); }     // no raw mouse here: the plain one
+      else if (++lockRefused >= 2) noLock();
+    });
+  }
+}
+document.addEventListener("pointerlockerror", () => { if (!lockByPromise) noLock(); });
+document.addEventListener("pointerlockchange", () => { locked = document.pointerLockElement === canvas; $("aim").hidden = !locked; if (locked) { lockRefused = 0; mAvg = 0; mdx = mdy = 0; } else keys.clear(); });
+function mouseTurn(dx, dy) {
+  const m = Math.hypot(dx, dy);
+  if (m > 600 || (m > 80 && m > 6 * mAvg + 30 && dx * mdx + dy * mdy < 0)) return false;     // the browser's jump, not the hand
+  mAvg = mAvg * 0.7 + m * 0.3;
+  if (m > 0) { mdx = dx; mdy = dy; }
+  const k = 0.0022 * (fovLong / 1.36);
+  yaw -= dx * k; pitch = clamp(pitch - dy * k, -1.45, 1.45);
+  return true;
+}
+document.addEventListener("mousemove", (e) => { if (locked && !frozen) mouseTurn(e.movementX, e.movementY); });
+function floorHit(cx, cy) {
+  const b = canvas.getBoundingClientRect(), a = new pc.Vec3(), z = new pc.Vec3();
+  cam.camera.screenToWorld(cx - b.left, cy - b.top, 0.1, a); cam.camera.screenToWorld(cx - b.left, cy - b.top, 10, z);
+  const dy = z.y - a.y;
+  if (dy > -1e-4) return null;
+  const t = -a.y / dy, x = a.x + (z.x - a.x) * t, zz = a.z + (z.z - a.z) * t;
+  return Math.hypot(x - E[0], zz - E[2]) > 12 ? null : [x, zz];
+}
+canvas.addEventListener("pointerdown", (e) => {
+  canvas.focus(); touched();
+  if (e.pointerType === "mouse" && canLock && !lockFailed) {
+    if (!locked) lockMouse();
+    if (!lockFailed) return;
+  }
+  if (e.pointerType === "touch" && !stick.on && e.clientX < innerWidth * 0.42 && e.clientY > innerHeight * 0.45) {
+    Object.assign(stick, { on: true, id: e.pointerId, ox: e.clientX, oy: e.clientY, x: 0, y: 0, moved: false, t: performance.now() });
+    const el = $("stick"); el.hidden = false; el.style.left = e.clientX + "px"; el.style.top = e.clientY + "px"; el.firstElementChild.style.transform = "";
+  } else if (!look) look = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), moved: false };
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener("pointermove", (e) => {
+  if (stick.on && e.pointerId === stick.id) {
+    let dx = e.clientX - stick.ox, dy = e.clientY - stick.oy; const l = Math.hypot(dx, dy), R = 46;
+    if (l > R) { dx *= R / l; dy *= R / l; }
+    if (l > 6) stick.moved = true;
+    stick.x = dx / R; stick.y = dy / R;
+    $("stick").firstElementChild.style.transform = `translate(${dx}px, ${dy}px)`;
+  } else if (look && e.pointerId === look.id) {
+    const dx = e.clientX - look.x, dy = e.clientY - look.y;
+    if (Math.hypot(e.clientX - look.sx, e.clientY - look.sy) > 6) look.moved = true;
+    if (look.moved) { const k = cam.camera.fov * Math.PI / 180 / canvas.clientHeight; yaw += dx * k; pitch = clamp(pitch + dy * k, -1.45, 1.45); }
+    look.x = e.clientX; look.y = e.clientY;
+  }
+});
+function release(e) {
+  if (stick.on && e.pointerId === stick.id) {
+    const tap = !stick.moved && performance.now() - stick.t < 350;
+    stick.on = false; stick.x = stick.y = 0; $("stick").hidden = true;
+    if (tap) { const h = floorHit(e.clientX, e.clientY); if (h) target = h; }
+  } else if (look && e.pointerId === look.id) {
+    if (!look.moved && performance.now() - look.t < 350) { const h = floorHit(e.clientX, e.clientY); if (h) target = h; }
+    look = null;
+  }
+}
+canvas.addEventListener("pointerup", release);
+canvas.addEventListener("pointercancel", release);
+canvas.addEventListener("wheel", (e) => { fovLong = clamp(fovLong * (e.deltaY > 0 ? 1.06 : 0.94), 0.6, 1.9); e.preventDefault(); }, { passive: false });
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+// ------------------------------------------------------------------ for the checks (shots.js, held_out.py)
+const gl = app.graphicsDevice.gl;
+const frames = (n) => new Promise((res) => { let k = 0; const f = () => (++k >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+const turn = () => new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });   // lets the sort worker's answer in; not slowed in a covered window
+// One whole frame by hand for the checks: the page's own frame, then a pixel read back, which waits until the card
+// has drawn it. Without the read-back a loop of frames queues them faster than a weak card draws (minutes of
+// backlog, then the browser resets the card: 2026-11-16). The engine's own next frame is called off, or every
+// frame of the check would be followed by an uncounted one. loopOn() gives the page its frames back.
+const px1 = new Uint8Array(4);
+function oneFrame() {
+  const t = performance.now();
+  app.tick(t);
+  if (app.frameRequestId) { cancelAnimationFrame(app.frameRequestId); app.frameRequestId = null; }
+  const js = performance.now() - t;
+  if (gl) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px1);
+  return [performance.now() - t, js];
+}
+const loopOn = () => { if (!app.frameRequestId) app.frameRequestId = requestAnimationFrame(app.tick); };
+// what the scan is doing now: splats drawn, files still loading, and how many of the blocks in view are in full
+function stats() {
+  const w = worlds.get("eye"), out = { budget, weak, card, table: !!VIS, cell: eyeState.set, mirror: mirState.k };
+  if (!w) return out;
+  out.drawn = w.currentState ? w.currentState.totalActiveSplats : 0;
+  out.loading = w.pendingLoadCount;
+  const busy = (name) => { const m = managers.get(name); return !!m && (!!m.sortNeeded || (!!m.cpuSorter && m.cpuSorter.jobsInFlight > 0)); };
+  const mw = worlds.get("mirror eye"), mirrorOn = !!mw && mirState.k >= 0;
+  // (a mirror in view whose camera has no world yet, or an empty one, is not settled: the check once froze that moment)
+  const mirrorWaiting = mirState.k >= 0 && (!mw || !mw.currentState || !(mw.currentState.totalActiveSplats > 0));
+  out.settled = !mirrorWaiting && w.currentVersion === w.lastWorldStateVersion && !busy("eye") && (!mirrorOn || (mw.currentVersion === mw.lastWorldStateVersion && !busy("mirror eye") && mw.pendingLoadCount === 0));
+  if (mw && mirState.k >= 0 && mw.currentState) out.mirrorDrawn = mw.currentState.totalActiveSplats;
+  w._octreeInstances.forEach((inst) => {
+    const lv = [0, 0, 0, 0, 0];
+    let want = 0, got = 0;
+    inst.nodeInfos.forEach((ni, k) => { lv[Math.min(4, ni.currentLod + 1)]++; if (inst.__cls && inst.__cls[k] === 0 && inst.__dist[k] < BASE) { want++; if (ni.currentLod === 0) got++; } });
+    out.levels = lv; out.inView = want; out.inViewFull = got;
+  });
+  return out;
+}
+// the view has come to rest: every file it needs is loaded, the blocks in view are in full, the order is fresh
+async function settle() {
+  if (!streamed) {
+    const sorter = ent.gsplat && ent.gsplat.instance && ent.gsplat.instance.sorter;
+    await frames(2);
+    if (sorter && sorter.once) await Promise.race([new Promise((r) => sorter.once("updated", r)), new Promise((r) => setTimeout(r, 2500))]);
+    await frames(3); app.render();
+    return;
+  }
+  const t0 = performance.now();
+  let calm = 0;
+  while (performance.now() - t0 < 40000 && calm < 8) {       // (no timer: a covered window's timers tick once a second or slower)
+    oneFrame(); await turn(); await turn();
+    const s = stats();
+    calm = s.settled && s.loading === 0 && (!VIS || s.inViewFull === s.inView || s.drawn > budget * 0.93) ? calm + 1 : 0;
+  }
+  oneFrame(); loopOn();
+}
+window.__walk = {
+  async at(eye, y, p, fov) { frozen = true; E = [eye[0], eye[1], eye[2]]; jumpY = 0; yaw = y; pitch = p; if (fov) fovLong = fov; place(); await settle(); },
+  release() { frozen = false; E[1] = eyeH; },
+  get pose() { return { E: [...E], yaw, pitch, fov: fovLong }; },
+  free, app, ent, asset, stats, worlds,
+  // for scripts/test8/mouse_check.js: the mouse's own path through the page, and how the page asked for the mouse
+  mouse: (dx, dy) => mouseTurn(dx, dy), lockMouse, get lock() { return { locked, raw: lockRaw, failed: lockFailed, refused: lockRefused }; },
+  // The time of whole frames while turning on the spot, as they come when one looks around: the page's own frame
+  // (detail choice, the new order from the sort worker, drawing), then a pixel read back so the card has
+  // finished. step is the turn per frame in radians (0.05 at 30 frames a second is a quick look around).
+  // median, p90, worst: the whole frame in ms; script: the page's and the engine's own work in it.
+  async time(n = 60, step = 0.05) {
+    const was = frozen, ts = [], js = [], y0 = yaw;
+    let full = 0, seen = 0;
+    frozen = true;
+    for (let i = 0; i < n; i++) {
+      yaw = y0 + i * step;
+      const [all, script] = oneFrame();
+      ts.push(all); js.push(script);
+      await turn(); await turn();
+      const s = stats(); if (s.inView) { full += s.inViewFull; seen += s.inView; }
+    }
+    yaw = y0; place(); frozen = was; loopOn();
+    ts.sort((a, b) => a - b); js.sort((a, b) => a - b);
+    // hitches: frames over 100 ms, which the eye sees as a jump (the worst alone does not say how often)
+    return Object.assign({ median: +ts[n >> 1].toFixed(1), p90: +ts[Math.floor(n * 0.9)].toFixed(1), worst: +ts[n - 1].toFixed(1), hitches: ts.filter((t) => t > 100).length, script: +js[n >> 1].toFixed(1), w: canvas.width, h: canvas.height, fullWhileTurning: seen ? +(full / seen).toFixed(3) : null }, stats());
+  },
+};
+place();
+await frames(3);
+// a streamed scan arrives in pieces after its list: the loading screen stays up until the picture shows the flat
+// (from the published site the first view took about 20 s, and an empty screen looked broken). Nine points of the
+// drawn picture are read back; while all are the empty background, it is still loading.
+if (streamed) {
+  const g = app.graphicsDevice.gl, px = new Uint8Array(4);
+  const drawn = () => {
+    if (!g) return true;
+    app.render();
+    let hits = 0;
+    for (let i = 1; i <= 3; i++) for (let j = 1; j <= 3; j++) {
+      g.readPixels(Math.floor(g.drawingBufferWidth * i / 4), Math.floor(g.drawingBufferHeight * j / 4), 1, 1, g.RGBA, g.UNSIGNED_BYTE, px);
+      if (px[0] + px[1] + px[2] > 60) hits++;
+    }
+    return hits >= 3;
+  };
+  // and, with the table, until the first view's blocks are in full: nobody should meet the flat as a blur
+  // (its files loaded and in place, three checks in a row; what the budget cannot hold in full is not waited for)
+  // The bar shows how much of the first view is in full. The wait is long (3 minutes) and ends early only when
+  // nothing has arrived for 20 s: a cut-off at 42 s showed a half-loaded flat through a slower line (2026-12-02).
+  let calm = 0, last = -1, idle = 0, whole = null;
+  const sharp = () => { if (!VIS) return true; const s = stats(); calm = s.drawn > 0 && s.loading === 0 && s.settled ? calm + 1 : 0; return calm >= 3; };
+  // On a computer the screen also waits for the WHOLE flat, every file of every level (his verdict on build i,
+  // 2026-12-03: walking straight into the corridor after the screen lifted, its walls and ceiling were dark blotches
+  // that faded; measured at 40 Mbps, a quarter of that view was in full a second after arriving and all of it only
+  // after 14 s and 93 MB more). The first view already needs 153 of the 247 MB, so the whole flat costs about 20 s
+  // more at 40 Mbps, and after that nothing anywhere is ever drawn before its files are in. A phone keeps the old way.
+  const loadAll = VIS && !TOUCH && !Q.has("viewonly");
+  for (let t = 0; t < 600 && idle < 66 && !(drawn() && sharp() && (!loadAll || whole === 1) && panelsReady); t++) {
+    if (loadAll) whole = fetchAll(t % 10 === 0);
+    const s = VIS ? stats() : null, share = loadAll && whole !== null ? whole : s && s.inView ? s.inViewFull / s.inView : Math.min(0.95, 0.1 + t * 0.003);
+    $("loadText").textContent = (scene.loading || "Loading the flat") + ": " + Math.round(share * 100) + "%";
+    $("fill").style.width = Math.max(4, Math.min(99, share * 100)).toFixed(0) + "%";
+    const got = s ? s.drawn + s.inViewFull + (whole || 0) * 1e7 : t;
+    idle = got === last ? idle + 1 : 0; last = got;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  $("fill").style.width = "100%";
+}
+window.__ready = true;
+if (VIS) askLod();                                          // the side blocks rise to their own level now (sideNow)
+// which graphics the page found and how it draws for them: a laptop often has a games card that the browser
+// does not use by default, and a note in the corner says so at a glance (2026-11-17)
+{ const m = /ANGLE \([^,]+, (.+?) \(0x/.exec(card) || /ANGLE \([^,]+, ([^,]+)/.exec(card);
+  // (a computer's weak chip draws every view in full since 2026-12-02; only what lies outside the view waits at a
+  // lower level, so its note says so: "Light mode" there was read as "less detail")
+  $("gfx").textContent = (weak && (TOUCH || !VIS) ? "Light mode" : weak ? "Full detail in view" : "Full detail") + (card ? ": " + (m ? m[1] : card).replace(/\(R\)|\(TM\)/g, "").trim() : "");
+  // scene.quiet (the public demo on pushtoglory.com): no note naming the visitor's graphics; a stall or an error is
+  // still said there
+  $("gfx").hidden = !!scene.quiet; }
+$("hint").textContent = TOUCH ? "Drag to look. Left thumb to walk, or tap the floor." : (canLock ? "Click, then move the mouse to look. W A S D to walk, Space jumps, Esc frees the mouse." : "Drag to look. W A S D or the arrow keys to walk. Space jumps.");
+$("hint").hidden = false;
+$("load").style.opacity = "0"; setTimeout(() => { $("load").hidden = true; }, 600);
+})();
+</script>
+
+</html>
