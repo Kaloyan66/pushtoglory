@@ -132,10 +132,7 @@
  "panels": [
   {
    "name": "balcony windows",
-   "tex": "panel_balc.jpg",
-   "texA": "panel_balc_a.jpg",
-   "texB": "panel_balc_b.jpg",
-   "angles": "panel_balc_ang.png",
+   "tex": "panel_balc_hd.jpg",
    "toward": 1,
    "quad": [
     [
@@ -167,12 +164,95 @@
     2.17,
     2.75
    ],
-   "units": [
-    0.14463,
-    0.28926,
-    0.48967,
-    0.69835,
-    0.85537
+   "texSmall": "panel_balc_sm.jpg",
+   "texW": 8192
+  },
+  {
+   "name": "balcony door glass, upper pane",
+   "tex": "leaf_upper.jpg",
+   "quad": [
+    [
+     -2.3256,
+     2.08,
+     1.0178
+    ],
+    [
+     -1.9376,
+     2.08,
+     0.8324
+    ],
+    [
+     -1.9376,
+     0.87,
+     0.8324
+    ],
+    [
+     -2.3256,
+     0.87,
+     1.0178
+    ]
+   ]
+  },
+  {
+   "name": "balcony door glass, lower pane",
+   "tex": "leaf_lower.jpg",
+   "quad": [
+    [
+     -2.3256,
+     0.79,
+     1.0178
+    ],
+    [
+     -1.9376,
+     0.79,
+     0.8324
+    ],
+    [
+     -1.9376,
+     0.06,
+     0.8324
+    ],
+    [
+     -2.3256,
+     0.06,
+     1.0178
+    ]
+   ]
+  }
+ ],
+ "slabs": [
+  {
+   "name": "balcony door glass, upper pane",
+   "c": [
+    -2.1459,
+    1.48,
+    0.8953
+   ],
+   "d": [
+    0.9023,
+    -0.4311
+   ],
+   "h": [
+    0.2,
+    0.585,
+    0.07
+   ]
+  },
+  {
+   "name": "balcony door glass, lower pane",
+   "c": [
+    -2.1459,
+    0.42,
+    0.8953
+   ],
+   "d": [
+    0.9023,
+    -0.4311
+   ],
+   "h": [
+    0.2,
+    0.345,
+    0.07
    ]
   }
  ],

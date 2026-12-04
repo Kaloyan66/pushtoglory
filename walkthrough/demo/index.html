@@ -148,16 +148,38 @@ clipId.setValue(NOCLIP);
 // cut out within the panel's "cut" box, for the eye and the mirror alike. At most two boxes.
 const PANELS = Q.has("nopanel") ? [] : (scene.panels || []);
 const cutIds = [0, 1].map((i) => [app.graphicsDevice.scope.resolve("uCutA" + i), app.graphicsDevice.scope.resolve("uCutB" + i)]);
-cutIds.forEach(([a, b], i) => { const c = PANELS[i] && PANELS[i].cut; a.setValue(c ? new Float32Array(c.slice(0, 3)) : new Float32Array([1e9, 1e9, 1e9])); b.setValue(c ? new Float32Array(c.slice(3, 6)) : new Float32Array([-1e9, -1e9, -1e9])); });
-if (((scene.mirrors || []).length && !Q.has("nomirror") || PANELS.length) && ent.gsplat.setWorkBufferModifier) ent.gsplat.setWorkBufferModifier({ glsl: `
+// ?cut=x0,y0,z0,x1,y1,z1: one more box emptied, in the second place (the flat seen from above with its ceiling off,
+// scripts/test10/top_shot.sh: cut=-20,1.95,-20,20,9,20)
+const CUTQ = Q.get("cut") ? Q.get("cut").split(",").map(Number) : null;
+cutIds.forEach(([a, b], i) => { const c = (PANELS[i] && PANELS[i].cut) || (i === 1 && CUTQ); a.setValue(c ? new Float32Array(c.slice(0, 3)) : new Float32Array([1e9, 1e9, 1e9])); b.setValue(c ? new Float32Array(c.slice(3, 6)) : new Float32Array([-1e9, -1e9, -1e9])); });
+// Slabs (2026-12-04, his verdict on the live page): the balcony door's glass leaf stands open at 25 degrees to the walls,
+// and the scan kept what it saw in and through its glass as blotches floating 5 to 20 cm behind it (nothing real stands
+// there). A slab is a box turned about the vertical, in which the scan's splats get no opacity, so the glass shows the
+// room behind it clean: "slabs" in scene.json, each { c: its middle [x, y, z], d: its direction along the floor [x, z],
+// h: half its length along d, half its height, half its depth }. Up to four; ?noslab leaves them out for a comparison.
+const SLABS = Q.has("noslab") ? [] : (scene.slabs || []).slice(0, 4);
+[0, 1, 2, 3].forEach((i) => {
+  const s = SLABS[i], a = app.graphicsDevice.scope.resolve("uSlabA" + i), b = app.graphicsDevice.scope.resolve("uSlabB" + i);
+  if (!s) { a.setValue(new Float32Array([1e9, 1e9, 1e9, 1])); b.setValue(new Float32Array([0, 0, 0, 0])); return; }
+  const L = Math.hypot(s.d[0], s.d[1]);
+  a.setValue(new Float32Array([s.c[0], s.c[1], s.c[2], s.d[0] / L])); b.setValue(new Float32Array([s.d[1] / L, s.h[0], s.h[1], s.h[2]]));
+});
+if (((scene.mirrors || []).length && !Q.has("nomirror") || PANELS.length || CUTQ || SLABS.length) && ent.gsplat.setWorkBufferModifier) ent.gsplat.setWorkBufferModifier({ glsl: `
 uniform vec4 uMirrorClip;
 uniform vec3 uCutA0; uniform vec3 uCutB0; uniform vec3 uCutA1; uniform vec3 uCutB1;
+uniform vec4 uSlabA0; uniform vec4 uSlabB0; uniform vec4 uSlabA1; uniform vec4 uSlabB1;
+uniform vec4 uSlabA2; uniform vec4 uSlabB2; uniform vec4 uSlabA3; uniform vec4 uSlabB3;
+bool inSlab(vec3 p, vec4 A, vec4 B) {
+  vec3 q = p - A.xyz; vec2 d = vec2(A.w, B.x);
+  return abs(dot(q.xz, d)) < B.y && abs(q.y) < B.z && abs(dot(q.xz, vec2(-d.y, d.x))) < B.w;
+}
 void modifySplatCenter(inout vec3 center) {}
 void modifySplatRotationScale(vec3 originalCenter, vec3 modifiedCenter, inout vec4 rotation, inout vec3 scale) {}
 void modifySplatColor(vec3 center, inout vec4 color) {
   if (dot(uMirrorClip.xyz, center) < uMirrorClip.w) color.a = 0.0;
   if (all(greaterThan(center, uCutA0)) && all(lessThan(center, uCutB0))) color.a = 0.0;
   if (all(greaterThan(center, uCutA1)) && all(lessThan(center, uCutB1))) color.a = 0.0;
+  if (inSlab(center, uSlabA0, uSlabB0) || inSlab(center, uSlabA1, uSlabB1) || inSlab(center, uSlabA2, uSlabB2) || inSlab(center, uSlabA3, uSlabB3)) color.a = 0.0;
 }
 ` });
 // the cell's row in the table (the nearest baked cell within two cells; -1: no table here, everything counts as seen)
@@ -257,7 +279,8 @@ function hookInstance(inst, isMirror) {
     if (isMirror && !blind) {
       // a small reflection takes at most a third of the budget (its nearest blocks at the 50% level, the rest
       // coarser); one that fills the view takes most of it, in full
-      const full = mirState.big || !weak, ids = [], nodes = this.octree.nodes, lv = 0, cap = budget * (full ? 0.8 : 0.5);
+      // (on a computer always the larger share since 2026-12-04: the reflection changed detail as he walked up to it)
+      const full = mirState.big || !weak || !TOUCH, ids = [], nodes = this.octree.nodes, lv = 0, cap = budget * (full ? 0.8 : 0.5);
       for (let k = 0; k < n; k++) if (cls[k] === 0 && dist[k] < FAR2) ids.push(k);
       ids.sort((p, q) => dist[p] - dist[q]);
       let sum = 0;
@@ -451,7 +474,10 @@ if (PANELS.length) {
     }
     // every picture of the panel is loaded before it is shown; a missing extra picture leaves the square-on one alone
     const three = views && P.texA && P.texB && P.angles;
-    const want = three ? [["uPhoto", P.tex], ["uPhotoA", P.texA], ["uPhotoB", P.texB], ["uAngles", P.angles, true]] : [["uPhoto", P.tex]];
+    // A picture as sharp as the video (build m: 8192 x 2048, 0.7 mm a texel) is too big for a phone's memory and for
+    // graphics that cannot hold a picture that wide; those get "texSmall" (4096 x 1024).
+    const base = P.texSmall && (TOUCH || (dev.maxTextureSize || 4096) < (P.texW || 0)) ? P.texSmall : P.tex;
+    const want = three ? [["uPhoto", P.tex], ["uPhotoA", P.texA], ["uPhotoB", P.texB], ["uAngles", P.angles, true]] : [["uPhoto", base]];
     const got = {};
     let pending = want.length, broken = false;
     const finish = () => {
@@ -661,7 +687,11 @@ if (Q.has("budget")) { if (streamed && G) G.splatBudget = budget; } else setBudg
 const ratioMax = app.graphicsDevice.maxPixelRatio, ratioMin = Math.min(ratioMax, Math.max(0.75, ratioMax * 0.72));
 let ratio = ratioMax;
 const setRatio = (r) => { r = clamp(r, VIS || !streamed ? ratioMin : ratioMax, ratioMax); if (Math.abs(r - ratio) > 0.005) { ratio = r; app.graphicsDevice.maxPixelRatio = ratio; app.resizeCanvas(); } };
-if (!Q.has("budget") && !Q.has("dpr") && !(scene.full && !weak)) {
+// On a computer nothing gives way any more (2026-12-04, his verdict on the live page: "the environment is slightly
+// changing" as he walked, and blur, in the living room and on the balcony). On his laptop's Intel graphics those views
+// take 33 to 54 ms, so the render size fell to three quarters and rose again whenever the view grew lighter: the
+// picture went soft and sharp by turns as he walked. His rule: never trade detail for frame rate. A phone keeps it.
+if (!Q.has("budget") && !Q.has("dpr") && !(scene.full && !weak) && (TOUCH || Q.has("adapt"))) {
   const dts = [];
   let since = 0, slow = 0, fast = 0;                             // (two measures in a row before anything is changed)
   app.on("update", (dt) => {
