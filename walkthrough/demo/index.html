@@ -80,6 +80,10 @@ try {
 const streamed = /lod-meta\.json$/.test(scene.splat);
 const ent = new pc.Entity("scan");
 ent.addComponent("gsplat", streamed ? { asset, unified: true } : { asset });
+// a computer asks for full detail from the first frame: in the seconds before the visibility table is read the engine
+// chose by its own default distances and fetched 4 of the 7 files of the 50% level, which a computer never draws
+// (2026-12-05; the table's settings below replace this)
+if (streamed && !TOUCH && !Q.has("side")) ent.gsplat.lodBaseDistance = 1000;
 if (scene.flip) ent.setLocalEulerAngles(0, 0, 180);
 app.root.addChild(ent);
 
@@ -121,6 +125,8 @@ const MULT = 3, FAR2 = BASE * MULT * 1.02, FAR3 = BASE * MULT * MULT * 1.02;
 // and fetched first they held the opening view back (sideNow() below).
 const SIDE = BASE * (Q.has("side") ? (+Q.get("side") === 2 ? MULT : 1) : (weak && TOUCH ? MULT : 1)) * 1.02;
 const sideNow = () => (window.__ready ? SIDE : Math.max(SIDE, BASE * MULT * 1.02));
+// a computer draws the blocks just outside the view in full too (see the detail choice below); ?side= keeps the old way
+const SIDEFULL = !TOUCH && !Q.has("side") && !(scene.sideFull === false);
 // The view is opened by a margin before blocks count as outside it, and the choice is made again after every TURN
 // of the head. Every block in the margin is work for the card (a third of the blocks, with 20 degrees each
 // side), and every new choice about 8 ms for the engine. So the margin is small on the side the head turns away
@@ -132,7 +138,9 @@ let turnRate = 0, leadNow = 0;                               // radians a second
 if (VIS) {
   ent.gsplat.lodBaseDistance = BASE; ent.gsplat.lodMultiplier = MULT;
   G.splatBudgetMode = pc.GSPLAT_BUDGET_LIMIT;                // detail by distance; the budget only trims the far end
-  G.lodUnderfillLimit = 3;                                   // while a block's fine file loads, its coarser one shows
+  // while a block's fine file loads, its coarser one shows; on a computer the loading screen covers that wait (the whole
+  // flat is in before it lifts), and the coarser copies it fetched were 65 MB of the 248 (2026-12-05)
+  G.lodUnderfillLimit = SIDEFULL ? 0 : 3;
   G.lodBehindPenalty = 1; G.lodUpdateDistance = 0.3;
   G.cooldownTicks = TOUCH ? 1500 : 1e9;                      // a computer keeps every file it has loaded: turning back is instant
   // Splats are drawn far to near. Ordered by distance from the eye (not by depth along the look), the order
@@ -156,9 +164,9 @@ cutIds.forEach(([a, b], i) => { const c = (PANELS[i] && PANELS[i].cut) || (i ===
 // and the scan kept what it saw in and through its glass as blotches floating 5 to 20 cm behind it (nothing real stands
 // there). A slab is a box turned about the vertical, in which the scan's splats get no opacity, so the glass shows the
 // room behind it clean: "slabs" in scene.json, each { c: its middle [x, y, z], d: its direction along the floor [x, z],
-// h: half its length along d, half its height, half its depth }. Up to four; ?noslab leaves them out for a comparison.
-const SLABS = Q.has("noslab") ? [] : (scene.slabs || []).slice(0, 4);
-[0, 1, 2, 3].forEach((i) => {
+// h: half its length along d, half its height, half its depth }. Up to six; ?noslab leaves them out for a comparison.
+const SLABS = Q.has("noslab") ? [] : (scene.slabs || []).slice(0, 6);
+[0, 1, 2, 3, 4, 5].forEach((i) => {
   const s = SLABS[i], a = app.graphicsDevice.scope.resolve("uSlabA" + i), b = app.graphicsDevice.scope.resolve("uSlabB" + i);
   if (!s) { a.setValue(new Float32Array([1e9, 1e9, 1e9, 1])); b.setValue(new Float32Array([0, 0, 0, 0])); return; }
   const L = Math.hypot(s.d[0], s.d[1]);
@@ -169,6 +177,7 @@ uniform vec4 uMirrorClip;
 uniform vec3 uCutA0; uniform vec3 uCutB0; uniform vec3 uCutA1; uniform vec3 uCutB1;
 uniform vec4 uSlabA0; uniform vec4 uSlabB0; uniform vec4 uSlabA1; uniform vec4 uSlabB1;
 uniform vec4 uSlabA2; uniform vec4 uSlabB2; uniform vec4 uSlabA3; uniform vec4 uSlabB3;
+uniform vec4 uSlabA4; uniform vec4 uSlabB4; uniform vec4 uSlabA5; uniform vec4 uSlabB5;
 bool inSlab(vec3 p, vec4 A, vec4 B) {
   vec3 q = p - A.xyz; vec2 d = vec2(A.w, B.x);
   return abs(dot(q.xz, d)) < B.y && abs(q.y) < B.z && abs(dot(q.xz, vec2(-d.y, d.x))) < B.w;
@@ -179,7 +188,8 @@ void modifySplatColor(vec3 center, inout vec4 color) {
   if (dot(uMirrorClip.xyz, center) < uMirrorClip.w) color.a = 0.0;
   if (all(greaterThan(center, uCutA0)) && all(lessThan(center, uCutB0))) color.a = 0.0;
   if (all(greaterThan(center, uCutA1)) && all(lessThan(center, uCutB1))) color.a = 0.0;
-  if (inSlab(center, uSlabA0, uSlabB0) || inSlab(center, uSlabA1, uSlabB1) || inSlab(center, uSlabA2, uSlabB2) || inSlab(center, uSlabA3, uSlabB3)) color.a = 0.0;
+  if (inSlab(center, uSlabA0, uSlabB0) || inSlab(center, uSlabA1, uSlabB1) || inSlab(center, uSlabA2, uSlabB2) || inSlab(center, uSlabA3, uSlabB3)
+      || inSlab(center, uSlabA4, uSlabB4) || inSlab(center, uSlabA5, uSlabB5)) color.a = 0.0;
 }
 ` });
 // the cell's row in the table (the nearest baked cell within two cells; -1: no table here, everything counts as seen)
@@ -270,7 +280,10 @@ function hookInstance(inst, isMirror) {
       let d = Math.sqrt(dx * dx + dy * dy + dz * dz), c = 0;
       const t = map[k];
       if (blind || (row >= 0 && t >= 0 && !(bits[off + (t >> 3)] >> (t & 7) & 1))) { c = 2; d = FAR3; }
-      else if (planes && !boxInside(planes, nb, o)) { c = 1; d = isMirror ? FAR3 : Math.max(d, sideNow()); }
+      // (on a computer a block just outside the view is drawn in full as well, since 2026-12-05: everything seen from any
+      // standing cell of test 10 is 2.98 million splats in full at the median and 4.14 at most, within the 4.2 million a
+      // laptop's chip is given, so the 50% level is never needed there and never downloaded: 65 of the flat's 248 MB)
+      else if (planes && !boxInside(planes, nb, o)) { c = 1; d = isMirror ? FAR3 : SIDEFULL ? d : Math.max(d, sideNow()); }
       // (a weak chip gave a small reflection half the detail until 2026-12-03: he saw the living room's mirror soft and
       // "slightly glitched"; every file is in before the screen lifts now, and a reflection is drawn in full)
       cls[k] = c; dist[k] = d;
@@ -289,7 +302,10 @@ function hookInstance(inst, isMirror) {
   };
   inst.__map = map;
   inst.needsLodUpdate = true;
-  if (inst.octree.assetLoader) inst.octree.assetLoader.maxConcurrentLoads = 3;
+  // how many of the scan's files come at once (?loads= or "loads" in scene.json for a check). More did not help: from
+  // pushtoglory.com (GitHub Pages) the whole flat opened in 29 to 146 s on the same line whatever the number (3: 126 and
+  // 134 s, 8: 93 and 131 s, 12: 29 and 146 s, 2026-12-05); the host's speed of the moment decides, not this.
+  if (inst.octree.assetLoader) inst.octree.assetLoader.maxConcurrentLoads = +(Q.get("loads") || 0) || scene.loads || 3;
 }
 const askLod = () => worlds.forEach((w) => { w._framesTillFullUpdate = 0; w._octreeInstances.forEach((i) => { i.needsLodUpdate = true; }); });
 // On a computer the full-detail files of everything that can be seen from here, or from anywhere within a step
@@ -344,10 +360,12 @@ function fetchAll(resend) {
     const oc = inst.octree, nb = oc.nodeBoundsMinMax, e = cam.getPosition(), req = new Map(), weight = new Map();
     // (a file that has come is the engine's only once polled: getFileResource alone saw 64% of the flat when all of it was in)
     const has = (fi) => (oc.pollFileResource ? oc.pollFileResource(fi) : !!oc.getFileResource(fi));
+    // (2026-12-05: waiting for levels 0 and 3 alone and asking for 1 and 2 later changed nothing: on a 6 MB/s line
+    // both opened at about 45 s, the engine fetching the files in its own order. A faster host is the lever.)
     oc.nodes.forEach((nd, k) => {
       const o = k * 6, d = Math.hypot((nb[o] + nb[o + 3]) / 2 - e.x, (nb[o + 2] + nb[o + 5]) / 2 - e.z);
       nd.lods.forEach((l, lv) => {
-        if (!l || l.fileIndex < 0) return;
+        if (!l || l.fileIndex < 0 || (SIDEFULL && lv === 1)) return;    // (a computer never draws the 50% level)
         weight.set(l.fileIndex, (weight.get(l.fileIndex) || 0) + l.count);
         if (!allSent && !has(l.fileIndex)) req.set(l.fileIndex, Math.max(req.get(l.fileIndex) ?? -1e9, -50 - d - lv));
       });
